@@ -1,0 +1,437 @@
+package com.novapad.bthid.ui.screens
+
+import android.content.res.Configuration
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.novapad.bthid.audio.MechanicalSoundPlayer
+import com.novapad.bthid.bluetooth.BluetoothHidController
+import com.novapad.bthid.bluetooth.HidProfileMode
+import com.novapad.bthid.features.protools.*
+import com.novapad.bthid.model.NexusSettings
+import com.novapad.bthid.model.OrientationMode
+import com.novapad.bthid.ui.theme.*
+
+enum class NexusRoute {
+    ONBOARDING,
+    HOME,
+    DEVICES,
+    PROFILES,
+    SETTINGS,
+    MOUSE,
+    KEYBOARD,
+    GAMEPAD,
+    MOUSE_SETTINGS,
+    KEYBOARD_SETTINGS,
+    GAMEPAD_SETTINGS,
+    DIAGNOSTICS,
+    PRO_TOOLS,
+    LAYOUT_STUDIO,
+    CALIBRATION_LAB,
+    MACRO_STUDIO,
+    CONNECTION_DOCTOR
+}
+
+@Composable
+fun NexusRoot(
+    hidController: BluetoothHidController,
+    soundPlayer: MechanicalSoundPlayer,
+    settings: NexusSettings,
+    hasPermissions: Boolean,
+    onRequestPermissions: () -> Unit,
+    onMakeDiscoverable: () -> Unit,
+    onEnableBluetooth: () -> Unit,
+    onOrientationChanged: (OrientationMode) -> Unit
+) {
+    val context = LocalContext.current
+    val proToolsRepo = remember { ProToolsRepository(context.applicationContext, settings) }
+    val macroEngine = remember { MacroEngine(hidController) }
+
+    var route by remember {
+        mutableStateOf(if (settings.hasCompletedOnboarding) NexusRoute.HOME else NexusRoute.ONBOARDING)
+    }
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    // Safety: Release any active inputs whenever orientation changes or screen leaves control surface
+    DisposableEffect(isLandscape, route) {
+        onDispose {
+            hidController.emergencyReleaseAll()
+        }
+    }
+
+    fun openMouse() {
+        hidController.setProfileMode(HidProfileMode.COMBO)
+        route = NexusRoute.MOUSE
+    }
+
+    fun openKeyboard() {
+        hidController.setProfileMode(HidProfileMode.COMBO)
+        route = NexusRoute.KEYBOARD
+    }
+
+    fun openGamepad() {
+        hidController.setProfileMode(HidProfileMode.GAMEPAD)
+        route = NexusRoute.GAMEPAD
+    }
+
+    val isHubRoute = route in setOf(NexusRoute.HOME, NexusRoute.DEVICES, NexusRoute.PROFILES, NexusRoute.SETTINGS)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(NexusBackground)
+            .systemBarsPadding()
+    ) {
+        if (isLandscape) {
+            // ── Landscape: Compact Left Vertical Navigation Rail + Full Surface ──
+            Row(modifier = Modifier.fillMaxSize()) {
+                LandscapeNavRail(
+                    currentRoute = route,
+                    onMouse = ::openMouse,
+                    onKeyboard = ::openKeyboard,
+                    onGamepad = ::openGamepad,
+                    onHome = { route = NexusRoute.HOME }
+                )
+
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    NexusScreenContent(
+                        route = route,
+                        hidController = hidController,
+                        soundPlayer = soundPlayer,
+                        settings = settings,
+                        proToolsRepo = proToolsRepo,
+                        macroEngine = macroEngine,
+                        hasPermissions = hasPermissions,
+                        onRequestPermissions = onRequestPermissions,
+                        onMakeDiscoverable = onMakeDiscoverable,
+                        onEnableBluetooth = onEnableBluetooth,
+                        onOrientationChanged = onOrientationChanged,
+                        onNavigate = { route = it },
+                        onOpenMouse = ::openMouse,
+                        onOpenKeyboard = ::openKeyboard,
+                        onOpenGamepad = ::openGamepad
+                    )
+                }
+            }
+        } else {
+            // ── Portrait: Main Content + Bottom Navigation Bar on Hub Routes ──
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    NexusScreenContent(
+                        route = route,
+                        hidController = hidController,
+                        soundPlayer = soundPlayer,
+                        settings = settings,
+                        proToolsRepo = proToolsRepo,
+                        macroEngine = macroEngine,
+                        hasPermissions = hasPermissions,
+                        onRequestPermissions = onRequestPermissions,
+                        onMakeDiscoverable = onMakeDiscoverable,
+                        onEnableBluetooth = onEnableBluetooth,
+                        onOrientationChanged = onOrientationChanged,
+                        onNavigate = { route = it },
+                        onOpenMouse = ::openMouse,
+                        onOpenKeyboard = ::openKeyboard,
+                        onOpenGamepad = ::openGamepad
+                    )
+                }
+
+                if (isHubRoute) {
+                    PortraitBottomBar(
+                        currentRoute = route,
+                        onSelect = { route = it }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NexusScreenContent(
+    route: NexusRoute,
+    hidController: BluetoothHidController,
+    soundPlayer: MechanicalSoundPlayer,
+    settings: NexusSettings,
+    proToolsRepo: ProToolsRepository,
+    macroEngine: MacroEngine,
+    hasPermissions: Boolean,
+    onRequestPermissions: () -> Unit,
+    onMakeDiscoverable: () -> Unit,
+    onEnableBluetooth: () -> Unit,
+    onOrientationChanged: (OrientationMode) -> Unit,
+    onNavigate: (NexusRoute) -> Unit,
+    onOpenMouse: () -> Unit,
+    onOpenKeyboard: () -> Unit,
+    onOpenGamepad: () -> Unit
+) {
+    when (route) {
+        NexusRoute.ONBOARDING -> OnboardingScreen(
+            hasPermissions = hasPermissions,
+            onRequestPermissions = onRequestPermissions,
+            onFinish = {
+                settings.hasCompletedOnboarding = true
+                settings.save()
+                onNavigate(NexusRoute.HOME)
+            }
+        )
+        NexusRoute.HOME -> HomeScreen(
+            hidController = hidController,
+            hasPermissions = hasPermissions,
+            onRequestPermissions = onRequestPermissions,
+            onOpenMouse = onOpenMouse,
+            onOpenKeyboard = onOpenKeyboard,
+            onOpenGamepad = onOpenGamepad,
+            onOpenDevices = { onNavigate(NexusRoute.DEVICES) },
+            onOpenProfiles = { onNavigate(NexusRoute.MACRO_STUDIO) },
+            onOpenProTools = { onNavigate(NexusRoute.PRO_TOOLS) },
+            onOpenSettings = { onNavigate(NexusRoute.SETTINGS) }
+        )
+        NexusRoute.DEVICES -> DevicesScreen(
+            hidController = hidController,
+            hasPermissions = hasPermissions,
+            onRequestPermissions = onRequestPermissions,
+            onMakeDiscoverable = onMakeDiscoverable,
+            onEnableBluetooth = onEnableBluetooth
+        )
+        NexusRoute.PROFILES -> ProfilesMacrosScreen(
+            settings = settings,
+            hidController = hidController,
+            onRunMacro = { macro ->
+                hidController.setProfileMode(HidProfileMode.COMBO)
+                hidController.sendKeyTap(macro.keyCode, macro.modifier)
+            }
+        )
+        NexusRoute.SETTINGS -> SettingsScreen(
+            settings = settings,
+            soundPlayer = soundPlayer,
+            onOpenDevices = { onNavigate(NexusRoute.DEVICES) },
+            onOpenMouseSettings = { onNavigate(NexusRoute.MOUSE_SETTINGS) },
+            onOpenKeyboardSettings = { onNavigate(NexusRoute.KEYBOARD_SETTINGS) },
+            onOpenGamepadSettings = { onNavigate(NexusRoute.GAMEPAD_SETTINGS) },
+            onOrientationChanged = onOrientationChanged
+        )
+        NexusRoute.MOUSE -> MouseScreen(
+            hidController = hidController,
+            settings = settings,
+            onBack = { onNavigate(NexusRoute.HOME) },
+            onOpenMouseSettings = { onNavigate(NexusRoute.MOUSE_SETTINGS) }
+        )
+        NexusRoute.KEYBOARD -> KeyboardScreen(
+            hidController = hidController,
+            soundPlayer = soundPlayer,
+            settings = settings,
+            onBack = { onNavigate(NexusRoute.HOME) }
+        )
+        NexusRoute.GAMEPAD -> GamepadScreen(
+            hidController = hidController,
+            settings = settings,
+            onBack = { onNavigate(NexusRoute.HOME) },
+            onOpenGamepadSettings = { onNavigate(NexusRoute.GAMEPAD_SETTINGS) }
+        )
+        NexusRoute.MOUSE_SETTINGS -> SubSettingsScreen("Mouse Settings", onBack = { onNavigate(NexusRoute.SETTINGS) }) {
+            SettingsSliderCard("Pointer Speed", "${String.format("%.1f", settings.pointerSpeed)}x", settings.pointerSpeed, 0.5f..3.0f) {
+                settings.pointerSpeed = it; settings.save()
+            }
+            SettingsSliderCard("Scroll Speed", "${String.format("%.1f", settings.scrollSpeed)}x", settings.scrollSpeed, 0.5f..3.0f) {
+                settings.scrollSpeed = it; settings.save()
+            }
+            SettingsToggleCard("Pointer Acceleration", settings.pointerAcceleration) { settings.pointerAcceleration = it; settings.save() }
+            SettingsToggleCard("Tap to Click", settings.tapToClick) { settings.tapToClick = it; settings.save() }
+            SettingsToggleCard("Natural Scrolling", settings.naturalScrolling) { settings.naturalScrolling = it; settings.save() }
+            SettingsToggleCard("Left-Handed Mode", settings.leftHandedMouse) { settings.leftHandedMouse = it; settings.save() }
+        }
+        NexusRoute.KEYBOARD_SETTINGS -> SubSettingsScreen("Keyboard Settings", onBack = { onNavigate(NexusRoute.SETTINGS) }) {
+            SettingsToggleCard("Mechanical Switch Sound", settings.mechSoundEnabled) {
+                settings.mechSoundEnabled = it
+                soundPlayer.enabled = it
+                settings.save()
+            }
+            SettingsToggleCard("Haptic Key Feedback", settings.hapticEnabled) {
+                settings.hapticEnabled = it; settings.save()
+            }
+        }
+        NexusRoute.GAMEPAD_SETTINGS -> SubSettingsScreen("PS5 Controller Settings", onBack = { onNavigate(NexusRoute.SETTINGS) }) {
+            SettingsSliderCard("Analog Sensitivity", "${String.format("%.1f", settings.gamepadSensitivity)}x", settings.gamepadSensitivity, 0.5f..2.0f) {
+                settings.gamepadSensitivity = it; settings.save()
+            }
+            SettingsSliderCard("Stick Deadzone", "${(settings.gamepadDeadzone * 100).toInt()}%", settings.gamepadDeadzone, 0.0f..0.25f) {
+                settings.gamepadDeadzone = it; settings.save()
+            }
+            SettingsToggleCard("Exponential Response Curve", settings.gamepadExponential) { settings.gamepadExponential = it; settings.save() }
+            SettingsToggleCard("Precision Aim Mode", settings.gamepadPrecision) { settings.gamepadPrecision = it; settings.save() }
+            SettingsToggleCard("Vibration Feedback", settings.gamepadVibration) {
+                settings.gamepadVibration = it; settings.save()
+            }
+            SettingsToggleCard("Invert Right Stick Y-Axis", settings.invertRightY) {
+                settings.invertRightY = it; settings.save()
+            }
+            androidx.compose.material3.OutlinedButton(
+                onClick = { onNavigate(NexusRoute.DIAGNOSTICS) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Open Input Diagnostics", color = NexusPrimary, fontWeight = FontWeight.Bold)
+            }
+        }
+        NexusRoute.DIAGNOSTICS -> DiagnosticsScreen(
+            hidController = hidController,
+            onBack = { onNavigate(NexusRoute.SETTINGS) }
+        )
+        NexusRoute.PRO_TOOLS -> ProToolsDashboardScreen(
+            hidController = hidController,
+            repo = proToolsRepo,
+            onBack = { onNavigate(NexusRoute.HOME) },
+            onOpenSettings = { onNavigate(NexusRoute.SETTINGS) },
+            onOpenLayoutStudio = { onNavigate(NexusRoute.LAYOUT_STUDIO) },
+            onOpenCalibrationLab = { onNavigate(NexusRoute.CALIBRATION_LAB) },
+            onOpenMacroStudio = { onNavigate(NexusRoute.MACRO_STUDIO) },
+            onOpenConnectionDoctor = { onNavigate(NexusRoute.CONNECTION_DOCTOR) }
+        )
+        NexusRoute.LAYOUT_STUDIO -> LayoutStudioScreen(
+            repo = proToolsRepo,
+            onBack = { onNavigate(NexusRoute.PRO_TOOLS) }
+        )
+        NexusRoute.CALIBRATION_LAB -> CalibrationLabScreen(
+            settings = settings,
+            repo = proToolsRepo,
+            onBack = { onNavigate(NexusRoute.PRO_TOOLS) }
+        )
+        NexusRoute.MACRO_STUDIO -> MacroStudioScreen(
+            repo = proToolsRepo,
+            macroEngine = macroEngine,
+            onBack = { onNavigate(NexusRoute.PRO_TOOLS) }
+        )
+        NexusRoute.CONNECTION_DOCTOR -> ConnectionDoctorScreen(
+            hidController = hidController,
+            repo = proToolsRepo,
+            hasPermissions = hasPermissions,
+            onRequestPermissions = onRequestPermissions,
+            onEnableBluetooth = onEnableBluetooth,
+            onMakeDiscoverable = onMakeDiscoverable,
+            onBack = { onNavigate(NexusRoute.PRO_TOOLS) }
+        )
+    }
+}
+
+@Composable
+private fun PortraitBottomBar(
+    currentRoute: NexusRoute,
+    onSelect: (NexusRoute) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(NexusSurface)
+            .border(1.dp, NexusBorder, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+            .padding(vertical = 8.dp, horizontal = 8.dp),
+        horizontalArrangement = Arrangement.SpaceAround,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        BottomNavItem("Home", Icons.Outlined.Home, currentRoute == NexusRoute.HOME) { onSelect(NexusRoute.HOME) }
+        BottomNavItem("Devices", Icons.Outlined.Devices, currentRoute == NexusRoute.DEVICES) { onSelect(NexusRoute.DEVICES) }
+        BottomNavItem("Profiles", Icons.Outlined.Person, currentRoute == NexusRoute.PROFILES) { onSelect(NexusRoute.PROFILES) }
+        BottomNavItem("Settings", Icons.Outlined.Settings, currentRoute == NexusRoute.SETTINGS) { onSelect(NexusRoute.SETTINGS) }
+    }
+}
+
+@Composable
+private fun BottomNavItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) NexusPrimary else NexusTextSecondary,
+            modifier = Modifier.size(21.dp)
+        )
+        Text(
+            text = label,
+            color = if (selected) NexusPrimary else NexusTextSecondary,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+        )
+    }
+}
+
+@Composable
+private fun LandscapeNavRail(
+    currentRoute: NexusRoute,
+    onMouse: () -> Unit,
+    onKeyboard: () -> Unit,
+    onGamepad: () -> Unit,
+    onHome: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(56.dp)
+            .fillMaxHeight()
+            .background(NexusSurface)
+            .border(1.dp, NexusBorder)
+            .padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly
+    ) {
+        RailIcon(Icons.Outlined.Mouse, "Mouse", currentRoute == NexusRoute.MOUSE, onMouse)
+        RailIcon(Icons.Outlined.Keyboard, "Keyboard", currentRoute == NexusRoute.KEYBOARD, onKeyboard)
+        RailIcon(Icons.Outlined.SportsEsports, "PS5 Controller", currentRoute == NexusRoute.GAMEPAD, onGamepad)
+        RailIcon(Icons.Outlined.GridView, "Home", currentRoute == NexusRoute.HOME, onHome)
+    }
+}
+
+@Composable
+private fun RailIcon(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) NexusPrimary.copy(alpha = 0.22f) else Color.Transparent)
+            .border(
+                1.dp,
+                if (selected) NexusPrimary else Color.Transparent,
+                RoundedCornerShape(12.dp)
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) NexusPrimary else NexusTextSecondary,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
