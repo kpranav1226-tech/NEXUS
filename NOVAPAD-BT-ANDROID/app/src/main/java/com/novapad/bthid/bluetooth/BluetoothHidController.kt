@@ -445,22 +445,50 @@ class BluetoothHidController(private val context: Context) {
 
     // ── Keyboard Reports (Combo Mode) ─────────────────────────────────────
 
+    private val keyboardLock = Any()
+
     fun setModifier(modifierBit: Byte, pressed: Boolean) {
-        activeModifiers = if (pressed) {
-            (activeModifiers.toInt() or modifierBit.toInt()).toByte()
-        } else {
-            (activeModifiers.toInt() and modifierBit.toInt().inv()).toByte()
+        val changed = synchronized(keyboardLock) {
+            val next = if (pressed) {
+                (activeModifiers.toInt() or modifierBit.toInt()).toByte()
+            } else {
+                (activeModifiers.toInt() and modifierBit.toInt().inv()).toByte()
+            }
+            if (next == activeModifiers) {
+                false
+            } else {
+                activeModifiers = next
+                true
+            }
         }
-        sendKeyboardState()
+        if (changed) sendKeyboardState()
     }
 
     fun setKey(keyCode: Byte, pressed: Boolean) {
-        if (pressed) {
-            if (activeKeys.size < 6) {
-                activeKeys.add(keyCode)
+        val changed = synchronized(keyboardLock) {
+            if (pressed) {
+                if (activeKeys.contains(keyCode) || activeKeys.size >= 6) {
+                    false
+                } else {
+                    activeKeys.add(keyCode)
+                    true
+                }
+            } else {
+                activeKeys.remove(keyCode)
             }
-        } else {
-            activeKeys.remove(keyCode)
+        }
+        if (changed) sendKeyboardState()
+    }
+
+    /**
+     * Atomically applies a full keyboard snapshot (modifier bitmask + up to 6 active keycodes)
+     * and dispatches the 8-byte HID report on the background Bluetooth executor.
+     */
+    fun sendKeyboardSnapshot(modifiers: Byte, keys: List<Byte>) {
+        synchronized(keyboardLock) {
+            activeModifiers = modifiers
+            activeKeys.clear()
+            keys.take(6).forEach { activeKeys.add(it) }
         }
         sendKeyboardState()
     }
@@ -470,12 +498,17 @@ class BluetoothHidController(private val context: Context) {
         val dev = _connectedDevice.value ?: return
         val hid = hidDevice ?: return
 
-        val combinedMod = (activeModifiers.toInt() or modifier.toInt()).toByte()
+        val baseMod = synchronized(keyboardLock) { activeModifiers }
+        val combinedMod = (baseMod.toInt() or modifier.toInt()).toByte()
         val downReport = byteArrayOf(combinedMod, 0x00, keyCode, 0x00, 0x00, 0x00, 0x00, 0x00)
-        hid.sendReport(dev, HidDescriptors.KEYBOARD_REPORT_ID, downReport)
+        val upReport = byteArrayOf(baseMod, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
 
-        val upReport = byteArrayOf(activeModifiers, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
-        hid.sendReport(dev, HidDescriptors.KEYBOARD_REPORT_ID, upReport)
+        executor.execute {
+            val okDown = hid.sendReport(dev, HidDescriptors.KEYBOARD_REPORT_ID, downReport)
+            val okUp = hid.sendReport(dev, HidDescriptors.KEYBOARD_REPORT_ID, upReport)
+            if (okDown && okUp) _sentCount.value += 2 else _errorCount.value += 1
+            _lastEventText.value = "KeyTap 0x${(keyCode.toInt() and 0xFF).toString(16)} mod=0x${(combinedMod.toInt() and 0xFF).toString(16)}"
+        }
     }
 
     suspend fun typeText(text: String) {
@@ -487,8 +520,10 @@ class BluetoothHidController(private val context: Context) {
     }
 
     fun releaseAllKeys() {
-        activeKeys.clear()
-        activeModifiers = 0
+        synchronized(keyboardLock) {
+            activeKeys.clear()
+            activeModifiers = 0
+        }
         sendKeyboardState()
     }
 
@@ -498,12 +533,23 @@ class BluetoothHidController(private val context: Context) {
         val hid = hidDevice ?: return
 
         val report = ByteArray(8)
-        report[0] = activeModifiers
+        val snapshotKeys: List<Byte>
+        val modSnapshot: Byte
+        synchronized(keyboardLock) {
+            modSnapshot = activeModifiers
+            snapshotKeys = activeKeys.take(6)
+        }
+        report[0] = modSnapshot
         report[1] = 0x00
-        activeKeys.take(6).forEachIndexed { index, code ->
+        snapshotKeys.forEachIndexed { index, code ->
             report[2 + index] = code
         }
-        hid.sendReport(dev, HidDescriptors.KEYBOARD_REPORT_ID, report)
+
+        executor.execute {
+            val ok = hid.sendReport(dev, HidDescriptors.KEYBOARD_REPORT_ID, report)
+            if (ok) _sentCount.value += 1 else _errorCount.value += 1
+            _lastEventText.value = "KB mod=0x${(modSnapshot.toInt() and 0xFF).toString(16)} keys=${snapshotKeys.size} (${if (ok) "OK" else "ERR"})"
+        }
     }
 
     fun cleanup() {

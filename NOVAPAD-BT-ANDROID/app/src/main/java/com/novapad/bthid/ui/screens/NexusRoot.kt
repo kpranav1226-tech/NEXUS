@@ -238,6 +238,9 @@ private fun NexusScreenContent(
             hidController = hidController,
             soundPlayer = soundPlayer,
             settings = settings,
+            proToolsRepo = proToolsRepo,
+            macroEngine = macroEngine,
+            onOpenLayoutStudio = { onNavigate(NexusRoute.LAYOUT_STUDIO) },
             onBack = { onNavigate(NexusRoute.HOME) }
         )
         NexusRoute.GAMEPAD -> GamepadScreen(

@@ -17,8 +17,10 @@ class ProToolsRepository(context: Context, private val settings: NexusSettings) 
     val layoutControls = mutableStateListOf<LayoutControlItem>()
     val macroSequences = mutableStateListOf<MacroSequence>()
     val calibrationProfiles = mutableStateListOf<CalibrationProfile>()
+    val gamingProfiles = mutableStateListOf<GamingKeyboardProfile>()
 
     var activeProfileId by mutableStateOf(prefs.getString("active_profile_id", "standard") ?: "standard")
+    var activeGamingProfileId by mutableStateOf(prefs.getString("active_gaming_profile_id", "general") ?: "general")
     var lastDiagnosticSummary by mutableStateOf(prefs.getString("last_diag_summary", "Not run yet") ?: "Not run yet")
 
     val profilePresets = listOf(
@@ -33,6 +35,7 @@ class ProToolsRepository(context: Context, private val settings: NexusSettings) 
         loadLayouts()
         loadMacros()
         loadCalibrationProfiles()
+        loadGamingProfiles()
     }
 
     fun applyProfilePreset(preset: NexusProfilePreset) {
@@ -62,11 +65,13 @@ class ProToolsRepository(context: Context, private val settings: NexusSettings) 
                 LayoutControlItem("m_drag", "Drag", StudioDeviceType.MOUSE, 0.30f, 0.92f, 88f, 38f)
             )
             StudioDeviceType.KEYBOARD -> listOf(
-                LayoutControlItem("k_num", "Number Row", StudioDeviceType.KEYBOARD, 0.50f, 0.18f, 290f, 38f),
-                LayoutControlItem("k_qwe", "QWERTY Rows", StudioDeviceType.KEYBOARD, 0.50f, 0.45f, 290f, 98f),
-                LayoutControlItem("k_mod", "Modifiers", StudioDeviceType.KEYBOARD, 0.22f, 0.78f, 110f, 40f),
-                LayoutControlItem("k_space", "Spacebar", StudioDeviceType.KEYBOARD, 0.55f, 0.78f, 130f, 40f),
-                LayoutControlItem("k_arr", "Arrow Keys", StudioDeviceType.KEYBOARD, 0.85f, 0.78f, 75f, 40f)
+                LayoutControlItem("k_num", "Number Row", StudioDeviceType.KEYBOARD, 0.50f, 0.14f, 290f, 36f),
+                LayoutControlItem("k_wasd", "WASD Cluster", StudioDeviceType.KEYBOARD, 0.18f, 0.45f, 110f, 90f),
+                LayoutControlItem("k_qwe", "Action Keys (Q E R F G)", StudioDeviceType.KEYBOARD, 0.50f, 0.45f, 120f, 90f),
+                LayoutControlItem("k_arr", "Arrow Keys", StudioDeviceType.KEYBOARD, 0.82f, 0.45f, 110f, 90f),
+                LayoutControlItem("k_mod", "Modifiers (Shift/Ctrl)", StudioDeviceType.KEYBOARD, 0.20f, 0.80f, 110f, 40f),
+                LayoutControlItem("k_space", "Spacebar", StudioDeviceType.KEYBOARD, 0.55f, 0.80f, 130f, 40f),
+                LayoutControlItem("k_sys", "Esc / Enter / Tab", StudioDeviceType.KEYBOARD, 0.84f, 0.80f, 84f, 40f)
             )
             StudioDeviceType.GAMEPAD -> listOf(
                 LayoutControlItem("g_l2", "L2", StudioDeviceType.GAMEPAD, 0.14f, 0.12f, 68f, 36f),
@@ -329,5 +334,243 @@ class ProToolsRepository(context: Context, private val settings: NexusSettings) 
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    // ── Gaming Keyboard Profiles & Layout Customization ───────────────────
+
+    fun defaultGamingProfiles(): List<GamingKeyboardProfile> = listOf(
+        GamingKeyboardProfile(
+            id = "fps",
+            name = "FPS",
+            description = "WASD + Sprint/Crouch + Weapon 1-4 + Reload/Interact",
+            keyScale = 1.05f,
+            keySpacingDp = 5f,
+            keyOpacity = 1.0f,
+            accentColorHex = 0xFF39FF14L,
+            showNumberRow = true,
+            showFunctionRow = false,
+            hapticEnabled = true,
+            orientationPreference = "LANDSCAPE"
+        ),
+        GamingKeyboardProfile(
+            id = "racing",
+            name = "Racing",
+            description = "WASD + Arrow Steering + Nitro (Shift) + Handbrake (Space)",
+            keyScale = 1.12f,
+            keySpacingDp = 6f,
+            keyOpacity = 1.0f,
+            accentColorHex = 0xFF00E5FFL,
+            showNumberRow = false,
+            showFunctionRow = false,
+            hapticEnabled = true,
+            orientationPreference = "LANDSCAPE",
+            hiddenKeyIds = setOf("gk_q", "gk_g", "gk_caps")
+        ),
+        GamingKeyboardProfile(
+            id = "platformer",
+            name = "Platformer",
+            description = "WASD / Arrows + Jump (Space) + Dash (Shift)",
+            keyScale = 1.15f,
+            keySpacingDp = 6f,
+            keyOpacity = 1.0f,
+            accentColorHex = 0xFFFFB020L,
+            showNumberRow = false,
+            showFunctionRow = false,
+            hapticEnabled = true,
+            orientationPreference = "LANDSCAPE",
+            hiddenKeyIds = setOf("gk_tab", "gk_caps", "gk_g")
+        ),
+        GamingKeyboardProfile(
+            id = "general",
+            name = "General Gaming",
+            description = "Full WASD, Arrows, Action Keys & Modifiers",
+            keyScale = 1.0f,
+            keySpacingDp = 5f,
+            keyOpacity = 1.0f,
+            accentColorHex = 0xFF39FF14L,
+            showNumberRow = false,
+            showFunctionRow = false,
+            hapticEnabled = true,
+            orientationPreference = "LANDSCAPE"
+        ),
+        GamingKeyboardProfile(
+            id = "custom",
+            name = "Custom",
+            description = "Custom key layout, sizes, colours & shortcuts",
+            keyScale = 1.0f,
+            keySpacingDp = 5f,
+            keyOpacity = 0.95f,
+            accentColorHex = 0xFFBB86FCL,
+            showNumberRow = true,
+            showFunctionRow = false,
+            hapticEnabled = true,
+            orientationPreference = "LANDSCAPE"
+        )
+    )
+
+    fun activeGamingProfile(): GamingKeyboardProfile {
+        return gamingProfiles.firstOrNull { it.id == activeGamingProfileId }
+            ?: gamingProfiles.firstOrNull()
+            ?: defaultGamingProfiles().first()
+    }
+
+    fun selectGamingProfile(profileId: String) {
+        activeGamingProfileId = profileId
+        prefs.edit().putString("active_gaming_profile_id", profileId).apply()
+    }
+
+    fun updateGamingProfile(updated: GamingKeyboardProfile) {
+        val idx = gamingProfiles.indexOfFirst { it.id == updated.id }
+        if (idx >= 0) {
+            gamingProfiles[idx] = updated
+        } else {
+            gamingProfiles.add(updated)
+        }
+        saveGamingProfiles()
+    }
+
+    fun restoreDefaultGamingProfile(profileId: String) {
+        val def = defaultGamingProfiles().firstOrNull { it.id == profileId } ?: return
+        updateGamingProfile(def)
+    }
+
+    private fun loadGamingProfiles() {
+        val raw = prefs.getString("gaming_profiles_json", null)
+        if (raw.isNullOrBlank()) {
+            gamingProfiles.clear()
+            gamingProfiles.addAll(defaultGamingProfiles())
+            return
+        }
+        try {
+            val arr = JSONArray(raw)
+            val parsed = mutableListOf<GamingKeyboardProfile>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val hiddenArr = o.optJSONArray("hiddenKeyIds")
+                val hiddenSet = mutableSetOf<String>()
+                if (hiddenArr != null) {
+                    for (j in 0 until hiddenArr.length()) hiddenSet.add(hiddenArr.getString(j))
+                }
+                val assignObj = o.optJSONObject("keyAssignments")
+                val assignments = mutableMapOf<String, GamingKeyAssignment>()
+                if (assignObj != null) {
+                    val keys = assignObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val ao = assignObj.getJSONObject(k)
+                        assignments[k] = GamingKeyAssignment(
+                            label = ao.getString("label"),
+                            keyCode = ao.getInt("keyCode").toByte(),
+                            isModifier = ao.optBoolean("isModifier", false),
+                            macroId = ao.optString("macroId", "").ifBlank { null }
+                        )
+                    }
+                }
+                val scArr = o.optJSONArray("customShortcuts")
+                val shortcuts = mutableListOf<GamingShortcutKey>()
+                if (scArr != null) {
+                    for (j in 0 until scArr.length()) {
+                        val so = scArr.getJSONObject(j)
+                        shortcuts.add(
+                            GamingShortcutKey(
+                                id = so.optString("id", java.util.UUID.randomUUID().toString()),
+                                label = so.getString("label"),
+                                keyCode = so.getInt("keyCode").toByte(),
+                                isModifier = so.optBoolean("isModifier", false),
+                                macroId = so.optString("macroId", "").ifBlank { null }
+                            )
+                        )
+                    }
+                }
+                val posObj = o.optJSONObject("keyPositions")
+                val positions = mutableMapOf<String, Pair<Float, Float>>()
+                if (posObj != null) {
+                    val keys = posObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val po = posObj.getJSONObject(k)
+                        positions[k] = po.getDouble("x").toFloat() to po.getDouble("y").toFloat()
+                    }
+                }
+                parsed.add(
+                    GamingKeyboardProfile(
+                        id = o.getString("id"),
+                        name = o.getString("name"),
+                        description = o.optString("description", ""),
+                        keyScale = o.optDouble("keyScale", 1.0).toFloat(),
+                        keySpacingDp = o.optDouble("keySpacingDp", 5.0).toFloat(),
+                        keyOpacity = o.optDouble("keyOpacity", 1.0).toFloat(),
+                        accentColorHex = o.optLong("accentColorHex", 0xFF39FF14L),
+                        showNumberRow = o.optBoolean("showNumberRow", false),
+                        showFunctionRow = o.optBoolean("showFunctionRow", false),
+                        hapticEnabled = o.optBoolean("hapticEnabled", true),
+                        orientationPreference = o.optString("orientationPreference", "LANDSCAPE"),
+                        hiddenKeyIds = hiddenSet,
+                        keyAssignments = assignments,
+                        customShortcuts = shortcuts,
+                        keyPositions = positions
+                    )
+                )
+            }
+            gamingProfiles.clear()
+            gamingProfiles.addAll(if (parsed.isEmpty()) defaultGamingProfiles() else parsed)
+        } catch (_: Exception) {
+            gamingProfiles.clear()
+            gamingProfiles.addAll(defaultGamingProfiles())
+        }
+    }
+
+    fun saveGamingProfiles() {
+        val arr = JSONArray()
+        gamingProfiles.forEach { p ->
+            val hiddenArr = JSONArray().apply { p.hiddenKeyIds.forEach { put(it) } }
+            val assignObj = JSONObject().apply {
+                p.keyAssignments.forEach { (k, v) ->
+                    put(k, JSONObject().apply {
+                        put("label", v.label)
+                        put("keyCode", v.keyCode.toInt())
+                        put("isModifier", v.isModifier)
+                        if (v.macroId != null) put("macroId", v.macroId)
+                    })
+                }
+            }
+            val scArr = JSONArray().apply {
+                p.customShortcuts.forEach { s ->
+                    put(JSONObject().apply {
+                        put("id", s.id)
+                        put("label", s.label)
+                        put("keyCode", s.keyCode.toInt())
+                        put("isModifier", s.isModifier)
+                        if (s.macroId != null) put("macroId", s.macroId)
+                    })
+                }
+            }
+            val posObj = JSONObject().apply {
+                p.keyPositions.forEach { (k, v) ->
+                    put(k, JSONObject().apply {
+                        put("x", v.first.toDouble())
+                        put("y", v.second.toDouble())
+                    })
+                }
+            }
+            arr.put(JSONObject().apply {
+                put("id", p.id)
+                put("name", p.name)
+                put("description", p.description)
+                put("keyScale", p.keyScale.toDouble())
+                put("keySpacingDp", p.keySpacingDp.toDouble())
+                put("keyOpacity", p.keyOpacity.toDouble())
+                put("accentColorHex", p.accentColorHex)
+                put("showNumberRow", p.showNumberRow)
+                put("showFunctionRow", p.showFunctionRow)
+                put("hapticEnabled", p.hapticEnabled)
+                put("orientationPreference", p.orientationPreference)
+                put("hiddenKeyIds", hiddenArr)
+                put("keyAssignments", assignObj)
+                put("customShortcuts", scArr)
+                put("keyPositions", posObj)
+            })
+        }
+        prefs.edit().putString("gaming_profiles_json", arr.toString()).apply()
     }
 }

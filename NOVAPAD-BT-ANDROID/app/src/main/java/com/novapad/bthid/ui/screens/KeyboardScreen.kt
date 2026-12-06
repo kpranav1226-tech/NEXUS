@@ -9,10 +9,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -20,7 +19,6 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.Icon
@@ -42,16 +40,18 @@ import androidx.compose.ui.unit.sp
 import com.novapad.bthid.audio.MechanicalSoundPlayer
 import com.novapad.bthid.bluetooth.BluetoothHidController
 import com.novapad.bthid.bluetooth.HidKeycodes
-import com.novapad.bthid.model.MacroAction
+import com.novapad.bthid.features.protools.MacroEngine
+import com.novapad.bthid.features.protools.ProToolsRepository
 import com.novapad.bthid.model.NexusSettings
 import com.novapad.bthid.ui.theme.*
 import kotlinx.coroutines.launch
 
 enum class KeyboardModeTab(val label: String) {
     STANDARD("Standard"),
+    GAMING("Gaming"),
     FUNCTION("Function"),
     NUMPAD("Numpad"),
-    MACROS("Macros")
+    CUSTOM("Custom")
 }
 
 private data class NexusKeySpec(
@@ -68,6 +68,9 @@ fun KeyboardScreen(
     hidController: BluetoothHidController,
     soundPlayer: MechanicalSoundPlayer,
     settings: NexusSettings,
+    proToolsRepo: ProToolsRepository,
+    macroEngine: MacroEngine,
+    onOpenLayoutStudio: () -> Unit,
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -82,6 +85,14 @@ fun KeyboardScreen(
 
     val shiftVisual = shiftHeld || capsActive
 
+    // Safety: release any held keys on mode switch or when leaving keyboard screen
+    DisposableEffect(activeTab) {
+        onDispose {
+            shiftHeld = false
+            hidController.releaseAllKeys()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -89,13 +100,17 @@ fun KeyboardScreen(
             .padding(horizontal = if (isLandscape) 10.dp else 10.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // ── Top Bar: Mode Pills (Standard / Function / Numpad / Macros) + Toolbar ──
+        // ── Top Bar: 5 Mode Pills (Standard / Gaming / Function / Numpad / Custom) + Toolbar ──
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 if (!isLandscape) {
                     IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = NexusTextPrimary)
@@ -103,6 +118,7 @@ fun KeyboardScreen(
                 }
                 Row(
                     modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
                         .clip(RoundedCornerShape(10.dp))
                         .background(NexusSurface)
                         .border(1.dp, NexusBorder, RoundedCornerShape(10.dp))
@@ -200,6 +216,14 @@ fun KeyboardScreen(
                         hidController.setModifier(HidKeycodes.MOD_LEFT_SHIFT, pressed)
                     }
                 )
+                KeyboardModeTab.GAMING -> GamingKeyboardBody(
+                    hidController = hidController,
+                    soundPlayer = soundPlayer,
+                    proToolsRepo = proToolsRepo,
+                    macroEngine = macroEngine,
+                    globalHapticEnabled = settings.hapticEnabled,
+                    onOpenLayoutStudio = onOpenLayoutStudio
+                )
                 KeyboardModeTab.FUNCTION -> FunctionKeyboardBody(
                     hidController = hidController,
                     soundPlayer = soundPlayer,
@@ -210,13 +234,13 @@ fun KeyboardScreen(
                     soundPlayer = soundPlayer,
                     hapticEnabled = settings.hapticEnabled
                 )
-                KeyboardModeTab.MACROS -> MacrosBody(
-                    macros = settings.macros,
+                KeyboardModeTab.CUSTOM -> CustomKeyboardBody(
+                    hidController = hidController,
                     soundPlayer = soundPlayer,
-                    onRunMacro = { macro ->
-                        soundPlayer.playKeyDown(false)
-                        hidController.sendKeyTap(macro.keyCode, macro.modifier)
-                    }
+                    proToolsRepo = proToolsRepo,
+                    macroEngine = macroEngine,
+                    hapticEnabled = settings.hapticEnabled,
+                    onOpenLayoutStudio = onOpenLayoutStudio
                 )
             }
         }
@@ -505,41 +529,6 @@ private fun NumpadBody(
                         hidController.setKey(k.code, it)
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MacrosBody(
-    macros: List<MacroAction>,
-    soundPlayer: MechanicalSoundPlayer,
-    onRunMacro: (MacroAction) -> Unit
-) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(140.dp),
-        modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(macros) { macro ->
-            Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(NexusCard)
-                    .border(1.dp, NexusBorder, RoundedCornerShape(12.dp))
-                    .clickable {
-                        soundPlayer.playKeyDown(false)
-                        onRunMacro(macro)
-                    }
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Outlined.Bolt, null, tint = NexusPrimary, modifier = Modifier.size(16.dp))
-                    Text(macro.name, color = NexusTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-                Text(macro.shortcutLabel, color = NexusPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
         }
     }

@@ -131,3 +131,36 @@ data class NexusProfilePreset(
     val sensitivity: Float,
     val exponential: Boolean
 )
+
+data class GamingKeyAssignment(
+    val label: String,
+    val keyCode: Byte,
+    val isModifier: Boolean = false,
+    val macroId: String? = null
+)
+
+data class GamingShortcutKey(
+    val id: String = UUID.randomUUID().toString(),
+    val label: String,
+    val keyCode: Byte,
+    val isModifier: Boolean = false,
+    val macroId: String? = null
+)
+
+data class GamingKeyboardProfile(
+    val id: String,
+    val name: String,
+    val description: String,
+    val keyScale: Float = 1.0f,
+    val keySpacingDp: Float = 5f,
+    val keyOpacity: Float = 1.0f,
+    val accentColorHex: Long = 0xFF39FF14L,
+    val showNumberRow: Boolean = false,
+    val showFunctionRow: Boolean = false,
+    val hapticEnabled: Boolean = true,
+    val orientationPreference: String = "LANDSCAPE",
+    val hiddenKeyIds: Set<String> = emptySet(),
+    val keyAssignments: Map<String, GamingKeyAssignment> = emptyMap(),
+    val customShortcuts: List<GamingShortcutKey> = emptyList(),
+    val keyPositions: Map<String, Pair<Float, Float>> = emptyMap()
+)
