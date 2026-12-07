@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            NovaPadBtTheme {
+            NovaPadBtTheme(themeMode = settings.themeMode) {
                 NexusRoot(
                     hidController = hidController,
                     soundPlayer = soundPlayer,

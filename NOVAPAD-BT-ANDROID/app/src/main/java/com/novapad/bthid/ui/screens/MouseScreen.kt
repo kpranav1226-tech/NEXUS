@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.novapad.bthid.bluetooth.BluetoothHidController
 import com.novapad.bthid.bluetooth.MouseInputSource
+import com.novapad.bthid.core.input.InputEngine
 import com.novapad.bthid.model.NexusSettings
 import com.novapad.bthid.ui.theme.*
 import kotlin.math.abs
@@ -120,11 +121,13 @@ fun MouseScreen(
                         MouseClickTile(
                             label = "L",
                             accent = NexusPrimary,
+                            hapticEnabled = settings.hapticEnabled,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         ) { hidController.setMouseButton(primaryBtnIndex, it) }
                         MouseClickTile(
                             label = "R",
                             accent = NexusPrimary,
+                            hapticEnabled = settings.hapticEnabled,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         ) { hidController.setMouseButton(secondaryBtnIndex, it) }
                     }
@@ -176,6 +179,7 @@ fun MouseScreen(
                 MouseClickTile(
                     label = "Left",
                     accent = NexusPrimary,
+                    hapticEnabled = settings.hapticEnabled,
                     modifier = Modifier.weight(1.3f).fillMaxHeight()
                 ) { hidController.setMouseButton(primaryBtnIndex, it) }
 
@@ -188,6 +192,7 @@ fun MouseScreen(
                 MouseClickTile(
                     label = "Right",
                     accent = NexusPrimary,
+                    hapticEnabled = settings.hapticEnabled,
                     modifier = Modifier.weight(1.3f).fillMaxHeight()
                 ) { hidController.setMouseButton(secondaryBtnIndex, it) }
             }
@@ -259,7 +264,13 @@ private fun NexusTouchpad(
                 )
             )
             .border(1.2.dp, NexusPrimary.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
-            .pointerInput(settings.pointerSpeed, settings.tapToClick, settings.naturalScrolling, settings.scrollSpeed) {
+            .pointerInput(
+                settings.pointerSpeed,
+                settings.pointerAcceleration,
+                settings.tapToClick,
+                settings.naturalScrolling,
+                settings.scrollSpeed
+            ) {
                 awaitEachGesture {
                     val firstDown = awaitFirstDown(requireUnconsumed = false)
                     val downTime = System.currentTimeMillis()
@@ -281,8 +292,8 @@ private fun NexusTouchpad(
                             lastPos = p.position
                             totalMoved += abs(delta.x) + abs(delta.y)
 
-                            val totalX = delta.x * settings.pointerSpeed + remX
-                            val totalY = delta.y * settings.pointerSpeed + remY
+                            val totalX = InputEngine.processMouseDelta(delta.x, settings.pointerSpeed, settings.pointerAcceleration) + remX
+                            val totalY = InputEngine.processMouseDelta(delta.y, settings.pointerSpeed, settings.pointerAcceleration) + remY
                             val dx = totalX.roundToInt()
                             val dy = totalY.roundToInt()
                             remX = totalX - dx
@@ -415,6 +426,7 @@ private fun VerticalScrollPad(
 private fun MouseClickTile(
     label: String,
     accent: Color,
+    hapticEnabled: Boolean,
     modifier: Modifier = Modifier,
     onStateChange: (Boolean) -> Unit
 ) {
@@ -428,15 +440,15 @@ private fun MouseClickTile(
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .border(1.2.dp, border, RoundedCornerShape(14.dp))
-            .pointerInput(Unit) {
+            .pointerInput(hapticEnabled) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     pressed = true
-                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_PRESS)
+                    if (hapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_PRESS)
                     onStateChange(true)
                     waitForUpOrCancellation()
                     pressed = false
-                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_RELEASE)
+                    if (hapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_RELEASE)
                     onStateChange(false)
                 }
             },

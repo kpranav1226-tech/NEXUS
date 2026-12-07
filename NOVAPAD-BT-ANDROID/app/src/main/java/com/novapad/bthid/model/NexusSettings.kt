@@ -36,10 +36,10 @@ class NexusSettings(context: Context) {
     // Onboarding
     var hasCompletedOnboarding by mutableStateOf(prefs.getBoolean("onboarding_done", false))
 
-    // Mouse settings
-    var pointerSpeed by mutableFloatStateOf(prefs.getFloat("pointer_speed", 1.5f))
+    // Mouse settings (validated ranges)
+    var pointerSpeed by mutableFloatStateOf(prefs.getFloat("pointer_speed", 1.5f).coerceIn(0.5f, 3.0f))
     var pointerAcceleration by mutableStateOf(prefs.getBoolean("pointer_accel", true))
-    var scrollSpeed by mutableFloatStateOf(prefs.getFloat("scroll_speed", 1.0f))
+    var scrollSpeed by mutableFloatStateOf(prefs.getFloat("scroll_speed", 1.0f).coerceIn(0.5f, 3.0f))
     var tapToClick by mutableStateOf(prefs.getBoolean("tap_to_click", true))
     var naturalScrolling by mutableStateOf(prefs.getBoolean("natural_scrolling", false))
     var leftHandedMouse by mutableStateOf(prefs.getBoolean("left_handed_mouse", false))
@@ -49,10 +49,10 @@ class NexusSettings(context: Context) {
     var mechSoundEnabled by mutableStateOf(prefs.getBoolean("mech_sound", true))
     var hapticEnabled by mutableStateOf(prefs.getBoolean("haptic_enabled", true))
 
-    // Gamepad settings
+    // Gamepad settings (validated ranges)
     var gamepadVibration by mutableStateOf(prefs.getBoolean("gp_vibration", true))
-    var gamepadDeadzone by mutableFloatStateOf(prefs.getFloat("gp_deadzone", 0.08f))
-    var gamepadSensitivity by mutableFloatStateOf(prefs.getFloat("gp_sensitivity", 1.0f))
+    var gamepadDeadzone by mutableFloatStateOf(prefs.getFloat("gp_deadzone", 0.08f).coerceIn(0.0f, 0.25f))
+    var gamepadSensitivity by mutableFloatStateOf(prefs.getFloat("gp_sensitivity", 1.0f).coerceIn(0.5f, 2.0f))
     var gamepadExponential by mutableStateOf(prefs.getBoolean("gp_exponential", false))
     var gamepadPrecision by mutableStateOf(prefs.getBoolean("gp_precision", false))
     var analogTriggers by mutableStateOf(prefs.getBoolean("gp_analog_triggers", true))
@@ -82,7 +82,33 @@ class NexusSettings(context: Context) {
         MacroAction("selectall", "Select All", "Ctrl + A", HidKeycodes.MOD_LEFT_CTRL, HidKeycodes.KEY_A)
     )
 
+    fun resetMouseDefaults() {
+        pointerSpeed = 1.5f
+        pointerAcceleration = true
+        scrollSpeed = 1.0f
+        tapToClick = true
+        naturalScrolling = false
+        leftHandedMouse = false
+        dragLock = false
+        save()
+    }
+
+    fun resetGamepadDefaults() {
+        gamepadVibration = true
+        gamepadDeadzone = 0.08f
+        gamepadSensitivity = 1.0f
+        gamepadExponential = false
+        gamepadPrecision = false
+        analogTriggers = true
+        invertRightY = false
+        save()
+    }
+
     fun save() {
+        pointerSpeed = pointerSpeed.coerceIn(0.5f, 3.0f)
+        scrollSpeed = scrollSpeed.coerceIn(0.5f, 3.0f)
+        gamepadDeadzone = gamepadDeadzone.coerceIn(0.0f, 0.25f)
+        gamepadSensitivity = gamepadSensitivity.coerceIn(0.5f, 2.0f)
         prefs.edit()
             .putBoolean("onboarding_done", hasCompletedOnboarding)
             .putFloat("pointer_speed", pointerSpeed)

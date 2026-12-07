@@ -294,6 +294,13 @@ private fun NexusScreenContent(
             SettingsToggleCard("Tap to Click", settings.tapToClick) { settings.tapToClick = it; settings.save() }
             SettingsToggleCard("Natural Scrolling", settings.naturalScrolling) { settings.naturalScrolling = it; settings.save() }
             SettingsToggleCard("Left-Handed Mode", settings.leftHandedMouse) { settings.leftHandedMouse = it; settings.save() }
+            androidx.compose.material3.OutlinedButton(
+                onClick = { settings.resetMouseDefaults() },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Reset Mouse Defaults", color = NexusWarning, fontWeight = FontWeight.Bold)
+            }
         }
         NexusRoute.KEYBOARD_SETTINGS -> SubSettingsScreen("Keyboard Settings", onBack = { onNavigate(NexusRoute.SETTINGS) }) {
             SettingsToggleCard("Mechanical Switch Sound", settings.mechSoundEnabled) {
@@ -319,6 +326,13 @@ private fun NexusScreenContent(
             }
             SettingsToggleCard("Invert Right Stick Y-Axis", settings.invertRightY) {
                 settings.invertRightY = it; settings.save()
+            }
+            androidx.compose.material3.OutlinedButton(
+                onClick = { settings.resetGamepadDefaults() },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Reset Controller Defaults", color = NexusWarning, fontWeight = FontWeight.Bold)
             }
             androidx.compose.material3.OutlinedButton(
                 onClick = { onNavigate(NexusRoute.DIAGNOSTICS) },

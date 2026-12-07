@@ -36,6 +36,8 @@ fun AirMouseSettingsScreen(
     val settings by engine.settings.collectAsState()
     val tiltCal by engine.tiltCalibration.collectAsState()
     val gyroCal by engine.gyroCalibration.collectAsState()
+    val diag by engine.diagnostics.collectAsState()
+    val sensorsAvailable = diag.availability.anyMotionSensor
 
     fun update(block: (AirMouseSettingsData) -> AirMouseSettingsData) {
         scope.launch { engine.settingsRepo.updateSettings(block) }
@@ -54,6 +56,24 @@ fun AirMouseSettingsScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = NexusTextPrimary)
             }
             Text("Air Mouse Settings", color = NexusTextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+
+        if (!sensorsAvailable) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(NexusError.copy(alpha = 0.14f))
+                    .border(1.dp, NexusError, RoundedCornerShape(12.dp))
+                    .padding(10.dp)
+            ) {
+                Text(
+                    "Motion sensors unavailable on this device. Tilt & Gyroscope controls are disabled.",
+                    color = NexusError,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
 
         // ── Cursor & Motion ───────────────────────────────────────────────
