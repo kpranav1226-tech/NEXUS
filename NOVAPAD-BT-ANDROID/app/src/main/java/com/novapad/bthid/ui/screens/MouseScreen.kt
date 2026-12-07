@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.novapad.bthid.bluetooth.BluetoothHidController
+import com.novapad.bthid.bluetooth.MouseInputSource
 import com.novapad.bthid.model.NexusSettings
 import com.novapad.bthid.ui.theme.*
 import kotlin.math.abs
@@ -50,6 +51,14 @@ fun MouseScreen(
 ) {
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var dragModeActive by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        hidController.acquireMouseSource(MouseInputSource.TOUCH_MOUSE)
+        onDispose {
+            dragModeActive = false
+            hidController.releaseMouseSource(MouseInputSource.TOUCH_MOUSE)
+        }
+    }
 
     val primaryBtnIndex = if (settings.leftHandedMouse) 1 else 0
     val secondaryBtnIndex = if (settings.leftHandedMouse) 0 else 1

@@ -1,0 +1,402 @@
+package com.novapad.bthid.features.airmouse.domain
+
+import android.content.Context
+import android.view.Surface
+import com.novapad.bthid.bluetooth.BluetoothHidController
+import com.novapad.bthid.bluetooth.HidConnectionState
+import com.novapad.bthid.bluetooth.HidProfileMode
+import com.novapad.bthid.bluetooth.MouseInputSource
+import com.novapad.bthid.features.airmouse.data.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlin.math.atan2
+import kotlin.math.hypot
+
+/**
+ * Core Air Mouse processing engine.
+ * Coordinates sensors, calibration, filtering, cursor mapping, and shared Bluetooth HID mouse reports.
+ */
+class AirMouseEngine(
+    context: Context,
+    private val hidController: BluetoothHidController,
+    val settingsRepo: AirMouseSettingsRepository
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val sensorManager = MotionSensorManager(context.applicationContext)
+    private val mapper = CursorMovementMapper()
+    val calibrationManager = MotionCalibrationManager(settingsRepo)
+
+    private val _settings = MutableStateFlow(AirMouseSettingsData())
+    val settings: StateFlow<AirMouseSettingsData> = _settings.asStateFlow()
+
+    private val _tiltCal = MutableStateFlow(TiltCalibrationData())
+    val tiltCalibration: StateFlow<TiltCalibrationData> = _tiltCal.asStateFlow()
+
+    private val _gyroCal = MutableStateFlow(GyroCalibrationData())
+    val gyroCalibration: StateFlow<GyroCalibrationData> = _gyroCal.asStateFlow()
+
+    private val _runState = MutableStateFlow(AirMouseRunState.STOPPED)
+    val runState: StateFlow<AirMouseRunState> = _runState.asStateFlow()
+
+    private val _activeMode = MutableStateFlow(AirMouseMode.HYBRID)
+    val activeMode: StateFlow<AirMouseMode> = _activeMode.asStateFlow()
+
+    private val _diagnostics = MutableStateFlow(
+        AirMouseDiagnosticSnapshot(availability = sensorManager.availability)
+    )
+    val diagnostics: StateFlow<AirMouseDiagnosticSnapshot> = _diagnostics.asStateFlow()
+
+    @Volatile private var displayRotation: Int = Surface.ROTATION_0
+    @Volatile private var sessionNeutralQuat: Quaternion? = null
+    @Volatile private var latestQuat: Quaternion? = null
+    @Volatile private var latestGyro: Triple<Float, Float, Float>? = null
+
+    private var smoothX = 0f
+    private var smoothY = 0f
+    private var lastGyroTsNs = 0L
+    private var lastTiltTsNs = 0L
+    private var dynamicGyroBiasX = 0f
+    private var dynamicGyroBiasY = 0f
+    private var dynamicGyroBiasZ = 0f
+    private var isCalibratingMode = false
+
+    init {
+        scope.launch {
+            settingsRepo.settingsFlow.collect { s ->
+                _settings.value = s
+                if (_runState.value == AirMouseRunState.STOPPED) {
+                    _activeMode.value = s.defaultMode
+                }
+            }
+        }
+        scope.launch {
+            settingsRepo.tiltCalibrationFlow.collect { tc ->
+                _tiltCal.value = tc
+                updateDiag { it.copy(tiltCalibrated = tc.isCalibrated) }
+            }
+        }
+        scope.launch {
+            settingsRepo.gyroCalibrationFlow.collect { gc ->
+                _gyroCal.value = gc
+                dynamicGyroBiasX = gc.biasX
+                dynamicGyroBiasY = gc.biasY
+                dynamicGyroBiasZ = gc.biasZ
+                updateDiag { it.copy(gyroCalibrated = gc.isCalibrated) }
+            }
+        }
+        scope.launch {
+            hidController.connectionState.collect { connState ->
+                if (connState != HidConnectionState.CONNECTED && _settings.value.autoStopOnDisconnect) {
+                    if (_runState.value != AirMouseRunState.STOPPED) {
+                        stop()
+                    }
+                }
+            }
+        }
+    }
+
+    fun updateDisplayRotation(rotation: Int) {
+        displayRotation = rotation
+    }
+
+    fun setMode(mode: AirMouseMode) {
+        _activeMode.value = mode
+        mapper.reset()
+        smoothX = 0f
+        smoothY = 0f
+        lastGyroTsNs = 0L
+        lastTiltTsNs = 0L
+        updateDiag { it.copy(activeMode = mode) }
+    }
+
+    fun start() {
+        val cfg = _settings.value
+        if (!cfg.airMouseEnabled || !sensorManager.availability.anyMotionSensor) return
+
+        hidController.setProfileMode(HidProfileMode.COMBO)
+        hidController.acquireMouseSource(MouseInputSource.AIR_MOUSE)
+
+        mapper.reset()
+        smoothX = 0f
+        smoothY = 0f
+        lastGyroTsNs = 0L
+        lastTiltTsNs = 0L
+
+        if (cfg.autoRecenterOnStart) {
+            sessionNeutralQuat = latestQuat
+        }
+
+        val delayUs = if (cfg.batterySavingMode) {
+            SamplingRatePreset.BATTERY_SAVER.delayUs
+        } else {
+            cfg.samplingRate.delayUs
+        }
+
+        _runState.value = AirMouseRunState.RUNNING
+        registerSensors(delayUs)
+        updateDiag { it.copy(runState = AirMouseRunState.RUNNING) }
+    }
+
+    fun pause() {
+        if (_runState.value != AirMouseRunState.RUNNING) return
+        _runState.value = AirMouseRunState.PAUSED
+        mapper.reset()
+        smoothX = 0f
+        smoothY = 0f
+        hidController.releaseMouseButtons()
+        updateDiag { it.copy(runState = AirMouseRunState.PAUSED, lastReportDx = 0, lastReportDy = 0) }
+    }
+
+    fun resume() {
+        if (_runState.value != AirMouseRunState.PAUSED) return
+        mapper.reset()
+        lastGyroTsNs = 0L
+        lastTiltTsNs = 0L
+        _runState.value = AirMouseRunState.RUNNING
+        updateDiag { it.copy(runState = AirMouseRunState.RUNNING) }
+    }
+
+    fun stop() {
+        sensorManager.stop()
+        mapper.reset()
+        smoothX = 0f
+        smoothY = 0f
+        lastGyroTsNs = 0L
+        lastTiltTsNs = 0L
+        _runState.value = AirMouseRunState.STOPPED
+        hidController.releaseMouseSource(MouseInputSource.AIR_MOUSE)
+        updateDiag {
+            it.copy(
+                runState = AirMouseRunState.STOPPED,
+                filteredDeltaX = 0f,
+                filteredDeltaY = 0f,
+                lastReportDx = 0,
+                lastReportDy = 0,
+                isStationary = true
+            )
+        }
+    }
+
+    fun recenter() {
+        sessionNeutralQuat = latestQuat
+        mapper.reset()
+        smoothX = 0f
+        smoothY = 0f
+    }
+
+    fun setMouseButton(buttonIndex: Int, pressed: Boolean) {
+        hidController.setProfileMode(HidProfileMode.COMBO)
+        hidController.acquireMouseSource(MouseInputSource.AIR_MOUSE)
+        hidController.setMouseButton(buttonIndex, pressed)
+    }
+
+    fun releaseAllButtons() {
+        hidController.releaseMouseButtons()
+    }
+
+    fun startCalibrationSession(forTilt: Boolean = true, forGyro: Boolean = true) {
+        isCalibratingMode = true
+        calibrationManager.beginCalibration(forTilt, forGyro)
+        if (_runState.value == AirMouseRunState.STOPPED) {
+            registerSensors(SamplingRatePreset.BALANCED.delayUs)
+        }
+    }
+
+    fun stopCalibrationSession() {
+        isCalibratingMode = false
+        calibrationManager.cancel()
+        if (_runState.value == AirMouseRunState.STOPPED) {
+            sensorManager.stop()
+        }
+    }
+
+    private fun registerSensors(delayUs: Int) {
+        sensorManager.start(delayUs, object : MotionSensorManager.Listener {
+            override fun onRotationQuaternion(q: Quaternion, timestampNs: Long, accuracy: Int) {
+                latestQuat = q
+                if (isCalibratingMode) {
+                    handleCalibrationSample(q, latestGyro)
+                }
+                if (_runState.value != AirMouseRunState.RUNNING) return
+                val mode = _activeMode.value
+                if (mode == AirMouseMode.TILT || (mode == AirMouseMode.HYBRID && !sensorManager.availability.hasGyroscope)) {
+                    processTiltQuaternion(q, timestampNs, accuracy)
+                }
+            }
+
+            override fun onGyroscope(wx: Float, wy: Float, wz: Float, timestampNs: Long, accuracy: Int) {
+                latestGyro = Triple(wx, wy, wz)
+                if (isCalibratingMode) {
+                    handleCalibrationSample(latestQuat, latestGyro)
+                }
+                if (_runState.value != AirMouseRunState.RUNNING) return
+                val mode = _activeMode.value
+                if (mode == AirMouseMode.GYRO || mode == AirMouseMode.HYBRID) {
+                    processGyroscope(wx, wy, wz, timestampNs, accuracy)
+                }
+            }
+
+            override fun onGravityOrAccel(gx: Float, gy: Float, gz: Float, timestampNs: Long, accuracy: Int) {
+                // Fallback for devices lacking rotation vector
+                val pitch = atan2(gy, hypot(gx, gz))
+                val roll = atan2(-gx, gz)
+                val fallbackQuat = MotionFilter.normalizeQuaternion(
+                    Quaternion(1f, pitch * 0.5f, roll * 0.5f, 0f)
+                )
+                onRotationQuaternion(fallbackQuat, timestampNs, accuracy)
+            }
+
+            override fun onAccuracyUpdated(accuracy: Int) {
+                updateDiag { it.copy(sensorAccuracy = accuracy) }
+            }
+        })
+    }
+
+    private fun handleCalibrationSample(quat: Quaternion?, gyro: Triple<Float, Float, Float>?) {
+        val result = calibrationManager.onSample(quat, gyro) ?: return
+        isCalibratingMode = false
+        val (tiltCal, gyroCal) = result
+        if (tiltCal != null) sessionNeutralQuat = tiltCal.neutralQuaternion
+        scope.launch {
+            calibrationManager.persistCalibration(tiltCal, gyroCal)
+            if (_runState.value == AirMouseRunState.STOPPED) {
+                sensorManager.stop()
+            }
+        }
+    }
+
+    private fun processTiltQuaternion(q: Quaternion, timestampNs: Long, accuracy: Int) {
+        val neutral = sessionNeutralQuat ?: _tiltCal.value.neutralQuaternion.also {
+            if (!_tiltCal.value.isCalibrated && sessionNeutralQuat == null) {
+                sessionNeutralQuat = q
+            }
+        }
+        val activeNeutral = sessionNeutralQuat ?: neutral
+        val dt = if (lastTiltTsNs == 0L) 0.016f else ((timestampNs - lastTiltTsNs) * 1e-9f).coerceIn(0.004f, 0.05f)
+        lastTiltTsNs = timestampNs
+
+        val qRel = MotionFilter.relativeRotation(q, activeNeutral)
+        val (rawHoriz, rawVert) = MotionFilter.extractRelativeTilt(qRel)
+        val (rotX, rotY) = MotionFilter.remapForDisplayRotation(rawHoriz, rawVert, displayRotation)
+
+        val cfg = _settings.value
+        val (dzX, dzY) = MotionFilter.applyDeadZone(rotX, rotY, cfg.deadZone * 1.4f)
+
+        val dirTilt = if (cfg.reverseTiltDirection) -1f else 1f
+        val dirX = if (cfg.invertX) -1f else 1f
+        val dirY = if (cfg.invertY) -1f else 1f
+
+        val baseScale = 68f * cfg.overallSensitivity * cfg.tiltSensitivity * cfg.motionResponse * dt * 60f
+        val targetX = MotionFilter.applySensitivityAndAcceleration(dzX * dirTilt * dirX, baseScale * cfg.horizontalSensitivity, cfg.cursorAcceleration)
+        val targetY = MotionFilter.applySensitivityAndAcceleration(dzY * dirTilt * dirY, baseScale * cfg.verticalSensitivity, cfg.cursorAcceleration)
+
+        smoothX = MotionFilter.lowPass(smoothX, targetX, cfg.smoothingStrength)
+        smoothY = MotionFilter.lowPass(smoothY, targetY, cfg.smoothingStrength)
+
+        emitCursorReports(
+            rawTriple = Triple(rawHoriz, rawVert, 0f),
+            timestampNs = timestampNs,
+            accuracy = accuracy,
+            stationary = (dzX == 0f && dzY == 0f)
+        )
+    }
+
+    private fun processGyroscope(wx: Float, wy: Float, wz: Float, timestampNs: Long, accuracy: Int) {
+        val dt = if (lastGyroTsNs == 0L) {
+            lastGyroTsNs = timestampNs
+            return
+        } else {
+            ((timestampNs - lastGyroTsNs) * 1e-9f).coerceIn(0.001f, 0.05f)
+        }
+        lastGyroTsNs = timestampNs
+
+        val cfg = _settings.value
+        var cx = wx - dynamicGyroBiasX
+        var cy = wy - dynamicGyroBiasY
+        var cz = wz - dynamicGyroBiasZ
+
+        // Drift suppression: gently adapt bias when phone is stationary
+        val mag = hypot(hypot(cx, cy), cz)
+        if (cfg.driftSuppression && mag < 0.045f) {
+            dynamicGyroBiasX = dynamicGyroBiasX * 0.96f + wx * 0.04f
+            dynamicGyroBiasY = dynamicGyroBiasY * 0.96f + wy * 0.04f
+            dynamicGyroBiasZ = dynamicGyroBiasZ * 0.96f + wz * 0.04f
+            cx = 0f; cy = 0f; cz = 0f
+        }
+
+        // Standard handheld air-mouse mapping:
+        // Rotate left/right (yaw around Z/Y) -> X, Rotate up/down (pitch around X) -> Y
+        val rawHoriz = -cz
+        val rawVert = -cx
+        val (rotX, rotY) = MotionFilter.remapForDisplayRotation(rawHoriz, rawVert, displayRotation)
+        val (dzX, dzY) = MotionFilter.applyDeadZone(rotX, rotY, cfg.deadZone * 0.65f)
+
+        val dirGyro = if (cfg.reverseGyroDirection) -1f else 1f
+        val dirX = if (cfg.invertX) -1f else 1f
+        val dirY = if (cfg.invertY) -1f else 1f
+
+        val baseScale = 520f * cfg.overallSensitivity * cfg.gyroSensitivity * cfg.motionResponse * dt
+        val targetX = MotionFilter.applySensitivityAndAcceleration(dzX * dirGyro * dirX, baseScale * cfg.horizontalSensitivity, cfg.cursorAcceleration)
+        val targetY = MotionFilter.applySensitivityAndAcceleration(dzY * dirGyro * dirY, baseScale * cfg.verticalSensitivity, cfg.cursorAcceleration)
+
+        smoothX = MotionFilter.lowPass(smoothX, targetX, cfg.smoothingStrength * 0.75f)
+        smoothY = MotionFilter.lowPass(smoothY, targetY, cfg.smoothingStrength * 0.75f)
+
+        emitCursorReports(
+            rawTriple = Triple(wx, wy, wz),
+            timestampNs = timestampNs,
+            accuracy = accuracy,
+            stationary = (dzX == 0f && dzY == 0f)
+        )
+    }
+
+    private fun emitCursorReports(
+        rawTriple: Triple<Float, Float, Float>,
+        timestampNs: Long,
+        accuracy: Int,
+        stationary: Boolean
+    ) {
+        val reports = if (stationary) {
+            smoothX = 0f
+            smoothY = 0f
+            mapper.reset()
+            emptyList()
+        } else {
+            mapper.mapToReports(smoothX, smoothY)
+        }
+
+        var lastDx = 0
+        var lastDy = 0
+        for ((dx, dy) in reports) {
+            if (dx != 0 || dy != 0) {
+                hidController.moveMouse(dx, dy, 0)
+                lastDx = dx
+                lastDy = dy
+            }
+        }
+
+        updateDiag {
+            it.copy(
+                sensorAccuracy = accuracy,
+                sensorEventReceived = true,
+                motionProcessed = true,
+                rawOrientationOrVelocity = rawTriple,
+                filteredDeltaX = smoothX,
+                filteredDeltaY = smoothY,
+                lastReportDx = lastDx,
+                lastReportDy = lastDy,
+                eventTimestampNs = timestampNs,
+                isStationary = stationary
+            )
+        }
+    }
+
+    private inline fun updateDiag(transform: (AirMouseDiagnosticSnapshot) -> AirMouseDiagnosticSnapshot) {
+        _diagnostics.value = transform(_diagnostics.value)
+    }
+
+    fun cleanup() {
+        stop()
+        scope.cancel()
+    }
+}

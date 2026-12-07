@@ -29,6 +29,12 @@ enum class HidProfileMode(val label: String) {
     GAMEPAD("PS5 Gamepad")
 }
 
+enum class MouseInputSource {
+    NONE,
+    TOUCH_MOUSE,
+    AIR_MOUSE
+}
+
 data class BondedDeviceItem(
     val name: String,
     val address: String,
@@ -86,7 +92,10 @@ class BluetoothHidController(private val context: Context) {
 
     private var activeProtocol: Byte = BluetoothHidDevice.PROTOCOL_REPORT_MODE
     private var pendingReconnectDevice: BluetoothDevice? = null
+    private val mouseLock = Any()
     private var mouseButtons: Int = 0
+    private val _activeMouseSource = MutableStateFlow(MouseInputSource.NONE)
+    val activeMouseSource: StateFlow<MouseInputSource> = _activeMouseSource.asStateFlow()
     private val activeKeys = mutableSetOf<Byte>()
     private var activeModifiers: Byte = 0
 
@@ -313,7 +322,31 @@ class BluetoothHidController(private val context: Context) {
         hid.disconnect(dev)
     }
 
-    // ── Mouse Reports ─────────────────────────────────────────────────────
+    // ── Mouse Reports & Shared Input Ownership ────────────────────────────
+
+    fun acquireMouseSource(source: MouseInputSource) {
+        if (_activeMouseSource.value == source) return
+        releaseMouseButtons()
+        _activeMouseSource.value = source
+    }
+
+    fun releaseMouseSource(source: MouseInputSource) {
+        if (_activeMouseSource.value == source) {
+            releaseMouseButtons()
+            _activeMouseSource.value = MouseInputSource.NONE
+        }
+    }
+
+    fun releaseMouseButtons() {
+        val hadButtons = synchronized(mouseLock) {
+            val prev = mouseButtons
+            mouseButtons = 0
+            prev != 0
+        }
+        if (hadButtons) {
+            sendMouseReportInternal(0, 0, 0)
+        }
+    }
 
     fun moveMouse(dx: Int, dy: Int, wheel: Int = 0) {
         sendMouseReportInternal(dx, dy, wheel)
@@ -321,10 +354,12 @@ class BluetoothHidController(private val context: Context) {
 
     fun setMouseButton(buttonIndex: Int, pressed: Boolean) {
         val bit = 1 shl buttonIndex
-        mouseButtons = if (pressed) {
-            mouseButtons or bit
-        } else {
-            mouseButtons and bit.inv()
+        synchronized(mouseLock) {
+            mouseButtons = if (pressed) {
+                mouseButtons or bit
+            } else {
+                mouseButtons and bit.inv()
+            }
         }
         sendMouseReportInternal(0, 0, 0)
     }
@@ -337,12 +372,15 @@ class BluetoothHidController(private val context: Context) {
         val clampedDx = dx.coerceIn(-127, 127).toByte()
         val clampedDy = dy.coerceIn(-127, 127).toByte()
         val clampedWheel = wheel.coerceIn(-127, 127).toByte()
-
+        val btnByte = synchronized(mouseLock) { mouseButtons.toByte() }
         val reportId = if (activeProtocol == BluetoothHidDevice.PROTOCOL_BOOT_MODE) 0 else HidDescriptors.MOUSE_REPORT_ID
-        val report = byteArrayOf(mouseButtons.toByte(), clampedDx, clampedDy, clampedWheel)
-        val ok = hid.sendReport(dev, reportId, report)
-        if (ok) _sentCount.value += 1 else _errorCount.value += 1
-        _lastEventText.value = "Mouse btn=$mouseButtons dx=$dx dy=$dy wh=$wheel (${if (ok) "OK" else "ERR"})"
+        val report = byteArrayOf(btnByte, clampedDx, clampedDy, clampedWheel)
+
+        executor.execute {
+            val ok = hid.sendReport(dev, reportId, report)
+            if (ok) _sentCount.value += 1 else _errorCount.value += 1
+            _lastEventText.value = "Mouse btn=${btnByte.toInt() and 0xFF} dx=$dx dy=$dy wh=$wheel (${if (ok) "OK" else "ERR"})"
+        }
     }
 
     // ── PS5 Gamepad Reports ───────────────────────────────────────────────

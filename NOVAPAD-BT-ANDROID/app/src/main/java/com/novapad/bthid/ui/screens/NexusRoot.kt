@@ -24,6 +24,12 @@ import androidx.compose.ui.unit.sp
 import com.novapad.bthid.audio.MechanicalSoundPlayer
 import com.novapad.bthid.bluetooth.BluetoothHidController
 import com.novapad.bthid.bluetooth.HidProfileMode
+import com.novapad.bthid.features.airmouse.data.AirMouseSettingsRepository
+import com.novapad.bthid.features.airmouse.domain.AirMouseEngine
+import com.novapad.bthid.features.airmouse.ui.AirMouseCalibrationScreen
+import com.novapad.bthid.features.airmouse.ui.AirMouseDiagnosticsScreen
+import com.novapad.bthid.features.airmouse.ui.AirMouseScreen
+import com.novapad.bthid.features.airmouse.ui.AirMouseSettingsScreen
 import com.novapad.bthid.features.protools.*
 import com.novapad.bthid.model.NexusSettings
 import com.novapad.bthid.model.OrientationMode
@@ -46,7 +52,11 @@ enum class NexusRoute {
     LAYOUT_STUDIO,
     CALIBRATION_LAB,
     MACRO_STUDIO,
-    CONNECTION_DOCTOR
+    CONNECTION_DOCTOR,
+    AIR_MOUSE,
+    AIR_MOUSE_SETTINGS,
+    AIR_MOUSE_CALIBRATION,
+    AIR_MOUSE_DIAGNOSTICS
 }
 
 @Composable
@@ -63,6 +73,14 @@ fun NexusRoot(
     val context = LocalContext.current
     val proToolsRepo = remember { ProToolsRepository(context.applicationContext, settings) }
     val macroEngine = remember { MacroEngine(hidController) }
+    val airMouseRepo = remember { AirMouseSettingsRepository(context.applicationContext) }
+    val airMouseEngine = remember { AirMouseEngine(context.applicationContext, hidController, airMouseRepo) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            airMouseEngine.cleanup()
+        }
+    }
 
     var route by remember {
         mutableStateOf(if (settings.hasCompletedOnboarding) NexusRoute.HOME else NexusRoute.ONBOARDING)
@@ -77,16 +95,24 @@ fun NexusRoot(
     }
 
     fun openMouse() {
+        airMouseEngine.stop()
         hidController.setProfileMode(HidProfileMode.COMBO)
         route = NexusRoute.MOUSE
     }
 
+    fun openAirMouse() {
+        hidController.setProfileMode(HidProfileMode.COMBO)
+        route = NexusRoute.AIR_MOUSE
+    }
+
     fun openKeyboard() {
+        airMouseEngine.stop()
         hidController.setProfileMode(HidProfileMode.COMBO)
         route = NexusRoute.KEYBOARD
     }
 
     fun openGamepad() {
+        airMouseEngine.stop()
         hidController.setProfileMode(HidProfileMode.GAMEPAD)
         route = NexusRoute.GAMEPAD
     }
@@ -105,6 +131,7 @@ fun NexusRoot(
                 LandscapeNavRail(
                     currentRoute = route,
                     onMouse = ::openMouse,
+                    onAirMouse = ::openAirMouse,
                     onKeyboard = ::openKeyboard,
                     onGamepad = ::openGamepad,
                     onHome = { route = NexusRoute.HOME }
@@ -118,6 +145,7 @@ fun NexusRoot(
                         settings = settings,
                         proToolsRepo = proToolsRepo,
                         macroEngine = macroEngine,
+                        airMouseEngine = airMouseEngine,
                         hasPermissions = hasPermissions,
                         onRequestPermissions = onRequestPermissions,
                         onMakeDiscoverable = onMakeDiscoverable,
@@ -125,6 +153,7 @@ fun NexusRoot(
                         onOrientationChanged = onOrientationChanged,
                         onNavigate = { route = it },
                         onOpenMouse = ::openMouse,
+                        onOpenAirMouse = ::openAirMouse,
                         onOpenKeyboard = ::openKeyboard,
                         onOpenGamepad = ::openGamepad
                     )
@@ -141,6 +170,7 @@ fun NexusRoot(
                         settings = settings,
                         proToolsRepo = proToolsRepo,
                         macroEngine = macroEngine,
+                        airMouseEngine = airMouseEngine,
                         hasPermissions = hasPermissions,
                         onRequestPermissions = onRequestPermissions,
                         onMakeDiscoverable = onMakeDiscoverable,
@@ -148,6 +178,7 @@ fun NexusRoot(
                         onOrientationChanged = onOrientationChanged,
                         onNavigate = { route = it },
                         onOpenMouse = ::openMouse,
+                        onOpenAirMouse = ::openAirMouse,
                         onOpenKeyboard = ::openKeyboard,
                         onOpenGamepad = ::openGamepad
                     )
@@ -172,6 +203,7 @@ private fun NexusScreenContent(
     settings: NexusSettings,
     proToolsRepo: ProToolsRepository,
     macroEngine: MacroEngine,
+    airMouseEngine: AirMouseEngine,
     hasPermissions: Boolean,
     onRequestPermissions: () -> Unit,
     onMakeDiscoverable: () -> Unit,
@@ -179,6 +211,7 @@ private fun NexusScreenContent(
     onOrientationChanged: (OrientationMode) -> Unit,
     onNavigate: (NexusRoute) -> Unit,
     onOpenMouse: () -> Unit,
+    onOpenAirMouse: () -> Unit,
     onOpenKeyboard: () -> Unit,
     onOpenGamepad: () -> Unit
 ) {
@@ -197,6 +230,7 @@ private fun NexusScreenContent(
             hasPermissions = hasPermissions,
             onRequestPermissions = onRequestPermissions,
             onOpenMouse = onOpenMouse,
+            onOpenAirMouse = onOpenAirMouse,
             onOpenKeyboard = onOpenKeyboard,
             onOpenGamepad = onOpenGamepad,
             onOpenDevices = { onNavigate(NexusRoute.DEVICES) },
@@ -331,6 +365,28 @@ private fun NexusScreenContent(
             onMakeDiscoverable = onMakeDiscoverable,
             onBack = { onNavigate(NexusRoute.PRO_TOOLS) }
         )
+        NexusRoute.AIR_MOUSE -> AirMouseScreen(
+            engine = airMouseEngine,
+            hidController = hidController,
+            onBack = { onNavigate(NexusRoute.HOME) },
+            onOpenTouchMouse = onOpenMouse,
+            onOpenSettings = { onNavigate(NexusRoute.AIR_MOUSE_SETTINGS) },
+            onOpenCalibration = { onNavigate(NexusRoute.AIR_MOUSE_CALIBRATION) },
+            onOpenDiagnostics = { onNavigate(NexusRoute.AIR_MOUSE_DIAGNOSTICS) }
+        )
+        NexusRoute.AIR_MOUSE_SETTINGS -> AirMouseSettingsScreen(
+            engine = airMouseEngine,
+            onBack = { onNavigate(NexusRoute.AIR_MOUSE) }
+        )
+        NexusRoute.AIR_MOUSE_CALIBRATION -> AirMouseCalibrationScreen(
+            engine = airMouseEngine,
+            onBack = { onNavigate(NexusRoute.AIR_MOUSE) }
+        )
+        NexusRoute.AIR_MOUSE_DIAGNOSTICS -> AirMouseDiagnosticsScreen(
+            engine = airMouseEngine,
+            hidController = hidController,
+            onBack = { onNavigate(NexusRoute.AIR_MOUSE) }
+        )
     }
 }
 
@@ -389,6 +445,7 @@ private fun BottomNavItem(
 private fun LandscapeNavRail(
     currentRoute: NexusRoute,
     onMouse: () -> Unit,
+    onAirMouse: () -> Unit,
     onKeyboard: () -> Unit,
     onGamepad: () -> Unit,
     onHome: () -> Unit
@@ -403,7 +460,8 @@ private fun LandscapeNavRail(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceEvenly
     ) {
-        RailIcon(Icons.Outlined.Mouse, "Mouse", currentRoute == NexusRoute.MOUSE, onMouse)
+        RailIcon(Icons.Outlined.Mouse, "Touch Mouse", currentRoute == NexusRoute.MOUSE, onMouse)
+        RailIcon(Icons.Outlined.ScreenRotation, "Air Mouse", currentRoute == NexusRoute.AIR_MOUSE, onAirMouse)
         RailIcon(Icons.Outlined.Keyboard, "Keyboard", currentRoute == NexusRoute.KEYBOARD, onKeyboard)
         RailIcon(Icons.Outlined.SportsEsports, "PS5 Controller", currentRoute == NexusRoute.GAMEPAD, onGamepad)
         RailIcon(Icons.Outlined.GridView, "Home", currentRoute == NexusRoute.HOME, onHome)

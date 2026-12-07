@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material3.*
@@ -48,6 +49,7 @@ fun HomeScreen(
     hasPermissions: Boolean,
     onRequestPermissions: () -> Unit,
     onOpenMouse: () -> Unit,
+    onOpenAirMouse: () -> Unit,
     onOpenKeyboard: () -> Unit,
     onOpenGamepad: () -> Unit,
     onOpenDevices: () -> Unit,
@@ -254,7 +256,7 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             ModeHubCard(
-                title = "Mouse",
+                title = "Touch\nMouse",
                 subtitle = "Touchpad",
                 icon = Icons.Outlined.Mouse,
                 isConnected = isConnected,
@@ -262,15 +264,29 @@ fun HomeScreen(
                 onClick = onOpenMouse
             )
             ModeHubCard(
+                title = "Air\nMouse",
+                subtitle = "Motion",
+                icon = Icons.Outlined.ScreenRotation,
+                isConnected = isConnected,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenAirMouse
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            ModeHubCard(
                 title = "Keyboard",
-                subtitle = "Mech Keys",
+                subtitle = "Mech & Gaming",
                 icon = Icons.Outlined.Keyboard,
                 isConnected = isConnected,
                 modifier = Modifier.weight(1f),
                 onClick = onOpenKeyboard
             )
             ModeHubCard(
-                title = "PS5\nController",
+                title = "PS5 Controller",
                 subtitle = "DualSense",
                 icon = Icons.Outlined.SportsEsports,
                 isConnected = isConnected,
