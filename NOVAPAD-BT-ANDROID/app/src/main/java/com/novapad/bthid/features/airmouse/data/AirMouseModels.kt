@@ -130,7 +130,12 @@ data class AirMouseSettingsData(
     // Power
     val samplingRate: SamplingRatePreset = SamplingRatePreset.BALANCED,
     val batterySavingMode: Boolean = false,
-    val autoStopOnDisconnect: Boolean = true
+    val autoStopOnDisconnect: Boolean = true,
+
+    // Optional Host Companion for true screen-center cursor recentering
+    val companionHost: String = "",
+    val companionPort: Int = 51724,
+    val companionToken: String = ""
 )
 
 data class SensorAvailability(

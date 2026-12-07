@@ -71,6 +71,8 @@ fun AirMouseScreen(
     val activeMode by engine.activeMode.collectAsState()
     val settings by engine.settings.collectAsState()
     val diag by engine.diagnostics.collectAsState()
+    val companionStatus by engine.companionStatus.collectAsState()
+    val recenterStatus by engine.recenterStatus.collectAsState()
     val connState by hidController.connectionState.collectAsState()
     val connectedDevice by hidController.connectedDevice.collectAsState()
     val hidSupported by hidController.hidSupported.collectAsState()
@@ -96,6 +98,17 @@ fun AirMouseScreen(
         if (statusBanner != null) {
             delay(1800L)
             statusBanner = null
+        }
+    }
+
+    LaunchedEffect(settings.companionHost, settings.companionPort, settings.companionToken) {
+        engine.refreshCompanionStatus()
+    }
+
+    LaunchedEffect(recenterStatus) {
+        val msg = recenterStatus
+        if (msg != null) {
+            statusBanner = msg
         }
     }
 
@@ -264,9 +277,11 @@ fun AirMouseScreen(
                         runState = runState,
                         sensorAvailable = diag.availability.anyMotionSensor,
                         isLocked = isLocked,
-                        onRecenter = {
-                            engine.recenter()
-                            statusBanner = "Neutral recentered"
+                        companionConnected = companionStatus is CompanionStatus.Connected,
+                        onRecenterCursor = { scope.launch { engine.recenterComputerCursor() } },
+                        onRecalibratePhone = {
+                            engine.recalibratePhonePosition()
+                            statusBanner = "Phone neutral position recalibrated (cursor unchanged)"
                         },
                         onStart = { engine.start() },
                         onStop = { engine.stop() }
@@ -329,9 +344,11 @@ fun AirMouseScreen(
                     runState = runState,
                     sensorAvailable = diag.availability.anyMotionSensor,
                     isLocked = isLocked,
-                    onRecenter = {
-                        engine.recenter()
-                        statusBanner = "Neutral recentered"
+                    companionConnected = companionStatus is CompanionStatus.Connected,
+                    onRecenterCursor = { scope.launch { engine.recenterComputerCursor() } },
+                    onRecalibratePhone = {
+                        engine.recalibratePhonePosition()
+                        statusBanner = "Phone neutral position recalibrated (cursor unchanged)"
                     },
                     onStart = { engine.start() },
                     onStop = { engine.stop() }
@@ -622,59 +639,96 @@ private fun MainActionRow(
     runState: AirMouseRunState,
     sensorAvailable: Boolean,
     isLocked: Boolean,
-    onRecenter: () -> Unit,
+    companionConnected: Boolean,
+    onRecenterCursor: () -> Unit,
+    onRecalibratePhone: () -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit
 ) {
     val isRunning = runState == AirMouseRunState.RUNNING
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        OutlinedButton(
-            onClick = onRecenter,
-            enabled = !isLocked,
-            border = BorderStroke(1.dp, NexusBorder),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.width(96.dp).height(46.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Recenter", color = if (isLocked) NexusTextSecondary else NexusTextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        }
-
-        // Prominent circular START button
-        Box(
-            modifier = Modifier
-                .size(72.dp)
-                .clip(CircleShape)
-                .background(if (isRunning) NexusPrimary.copy(alpha = 0.22f) else NexusPrimary)
-                .border(2.dp, NexusPrimary, CircleShape)
-                .clickable(enabled = !isLocked && sensorAvailable && !isRunning) { onStart() },
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    imageVector = Icons.Outlined.PlayArrow,
-                    contentDescription = "Start",
-                    tint = if (isRunning) NexusPrimary else NexusBackground,
-                    modifier = Modifier.size(26.dp)
-                )
+            OutlinedButton(
+                onClick = onRecenterCursor,
+                enabled = !isLocked,
+                border = BorderStroke(1.dp, if (companionConnected) NexusPrimary else NexusBorder),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.width(106.dp).height(46.dp)
+            ) {
                 Text(
-                    text = if (isRunning) "ACTIVE" else "START",
-                    color = if (isRunning) NexusPrimary else NexusBackground,
+                    text = "Cursor\nRecenter",
+                    color = if (isLocked) NexusTextSecondary else if (companionConnected) NexusPrimary else NexusTextPrimary,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.Black
+                    lineHeight = 12.sp,
+                    textAlign = TextAlign.Center,
+                    fontWeight = FontWeight.Bold
                 )
+            }
+
+            // Prominent circular START button
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(if (isRunning) NexusPrimary.copy(alpha = 0.22f) else NexusPrimary)
+                    .border(2.dp, NexusPrimary, CircleShape)
+                    .clickable(enabled = !isLocked && sensorAvailable && !isRunning) { onStart() },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Outlined.PlayArrow,
+                        contentDescription = "Start",
+                        tint = if (isRunning) NexusPrimary else NexusBackground,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Text(
+                        text = if (isRunning) "ACTIVE" else "START",
+                        color = if (isRunning) NexusPrimary else NexusBackground,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = onStop,
+                border = BorderStroke(1.dp, if (isRunning) NexusError else NexusBorder),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.width(106.dp).height(46.dp)
+            ) {
+                Text("Stop", color = if (isRunning) NexusError else NexusTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
 
-        OutlinedButton(
-            onClick = onStop,
-            border = BorderStroke(1.dp, if (isRunning) NexusError else NexusBorder),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.width(96.dp).height(46.dp)
+        // Separate Phone Neutral Recalibration + Companion Status Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Stop", color = if (isRunning) NexusError else NexusTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            OutlinedButton(
+                onClick = onRecalibratePhone,
+                enabled = !isLocked,
+                border = BorderStroke(1.dp, NexusBorder),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Text("Recalibrate Phone Position", color = if (isLocked) NexusTextSecondary else NexusTextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            Text(
+                text = if (companionConnected) "Companion: Connected" else "Companion: Unavailable",
+                color = if (companionConnected) NexusPrimary else NexusTextSecondary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }

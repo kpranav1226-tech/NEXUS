@@ -37,6 +37,7 @@ fun AirMouseSettingsScreen(
     val tiltCal by engine.tiltCalibration.collectAsState()
     val gyroCal by engine.gyroCalibration.collectAsState()
     val diag by engine.diagnostics.collectAsState()
+    val companionStatus by engine.companionStatus.collectAsState()
     val sensorsAvailable = diag.availability.anyMotionSensor
 
     fun update(block: (AirMouseSettingsData) -> AirMouseSettingsData) {
@@ -127,6 +128,82 @@ fun AirMouseSettingsScreen(
             shape = RoundedCornerShape(12.dp)
         ) {
             Text("Emergency Stop Motion & Release Buttons", color = NexusError, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+
+        // ── Host Companion (True Cursor Recenter) ─────────────────────────
+        SectionLabel("HOST COMPANION (TRUE CURSOR RECENTER)")
+        var hostIpInput by remember(settings.companionHost) { mutableStateOf(settings.companionHost) }
+        var portInput by remember(settings.companionPort) { mutableStateOf(settings.companionPort.toString()) }
+        var tokenInput by remember(settings.companionToken) { mutableStateOf(settings.companionToken) }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(NexusCard)
+                .border(1.dp, NexusBorder, RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Run NEXUS-COMPANION/nexus_companion.py on your PC so Cursor Recenter moves the actual system cursor to screen center.",
+                color = NexusTextSecondary,
+                fontSize = 11.sp
+            )
+            OutlinedTextField(
+                value = hostIpInput,
+                onValueChange = { hostIpInput = it },
+                label = { Text("PC IP Address (e.g. 192.168.1.10)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = portInput,
+                    onValueChange = { portInput = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Port") },
+                    singleLine = true,
+                    modifier = Modifier.weight(0.4f)
+                )
+                OutlinedTextField(
+                    value = tokenInput,
+                    onValueChange = { tokenInput = it },
+                    label = { Text("Auth Token") },
+                    singleLine = true,
+                    modifier = Modifier.weight(0.6f)
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        val parsedPort = portInput.toIntOrNull()?.coerceIn(1024, 65535) ?: 51724
+                        update {
+                            it.copy(
+                                companionHost = hostIpInput.trim(),
+                                companionPort = parsedPort,
+                                companionToken = tokenInput.trim()
+                            )
+                        }
+                        engine.refreshCompanionStatus()
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = NexusPrimary),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Save & Test", color = NexusBackground, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+            val compText = when (val cs = companionStatus) {
+                is CompanionStatus.Unconfigured -> "Status: Not configured"
+                is CompanionStatus.Connected -> "Status: Connected (${cs.hostName} · ${cs.width}x${cs.height})"
+                is CompanionStatus.Unavailable -> "Status: ${cs.reason}"
+            }
+            Text(
+                text = compText,
+                color = if (companionStatus is CompanionStatus.Connected) NexusPrimary else NexusTextSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
 
         // ── Calibration ───────────────────────────────────────────────────

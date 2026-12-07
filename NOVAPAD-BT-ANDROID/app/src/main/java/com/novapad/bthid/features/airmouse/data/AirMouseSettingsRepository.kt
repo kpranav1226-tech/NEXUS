@@ -38,6 +38,9 @@ class AirMouseSettingsRepository(private val context: Context) {
         val SAMPLING_RATE = stringPreferencesKey("sampling_rate")
         val BATTERY_SAVER = booleanPreferencesKey("battery_saver")
         val AUTO_STOP_DISCONNECT = booleanPreferencesKey("auto_stop_disconnect")
+        val COMPANION_HOST = stringPreferencesKey("companion_host")
+        val COMPANION_PORT = intPreferencesKey("companion_port")
+        val COMPANION_TOKEN = stringPreferencesKey("companion_token")
 
         val TILT_CLICK_ENABLED = booleanPreferencesKey("tilt_click_enabled")
         val LEFT_TILT_DEG = floatPreferencesKey("left_tilt_deg")
@@ -114,7 +117,10 @@ class AirMouseSettingsRepository(private val context: Context) {
             reverseGyroDirection = p[Keys.REVERSE_GYRO] ?: false,
             samplingRate = rate,
             batterySavingMode = p[Keys.BATTERY_SAVER] ?: false,
-            autoStopOnDisconnect = p[Keys.AUTO_STOP_DISCONNECT] ?: true
+            autoStopOnDisconnect = p[Keys.AUTO_STOP_DISCONNECT] ?: true,
+            companionHost = p[Keys.COMPANION_HOST] ?: "",
+            companionPort = (p[Keys.COMPANION_PORT] ?: 51724).coerceIn(1024, 65535),
+            companionToken = p[Keys.COMPANION_TOKEN] ?: ""
         )
     }
 
@@ -175,7 +181,10 @@ class AirMouseSettingsRepository(private val context: Context) {
                 reverseGyroDirection = prefs[Keys.REVERSE_GYRO] ?: false,
                 samplingRate = runCatching { SamplingRatePreset.valueOf(prefs[Keys.SAMPLING_RATE] ?: SamplingRatePreset.BALANCED.name) }.getOrDefault(SamplingRatePreset.BALANCED),
                 batterySavingMode = prefs[Keys.BATTERY_SAVER] ?: false,
-                autoStopOnDisconnect = prefs[Keys.AUTO_STOP_DISCONNECT] ?: true
+                autoStopOnDisconnect = prefs[Keys.AUTO_STOP_DISCONNECT] ?: true,
+                companionHost = prefs[Keys.COMPANION_HOST] ?: "",
+                companionPort = (prefs[Keys.COMPANION_PORT] ?: 51724).coerceIn(1024, 65535),
+                companionToken = prefs[Keys.COMPANION_TOKEN] ?: ""
             )
             val next = transform(current)
             prefs[Keys.AIR_MOUSE_ENABLED] = next.airMouseEnabled
@@ -210,6 +219,9 @@ class AirMouseSettingsRepository(private val context: Context) {
             prefs[Keys.SAMPLING_RATE] = next.samplingRate.name
             prefs[Keys.BATTERY_SAVER] = next.batterySavingMode
             prefs[Keys.AUTO_STOP_DISCONNECT] = next.autoStopOnDisconnect
+            prefs[Keys.COMPANION_HOST] = next.companionHost.trim()
+            prefs[Keys.COMPANION_PORT] = next.companionPort.coerceIn(1024, 65535)
+            prefs[Keys.COMPANION_TOKEN] = next.companionToken.trim()
         }
     }
 

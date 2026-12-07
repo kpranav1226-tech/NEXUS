@@ -25,7 +25,14 @@ class AirMouseEngine(
     private val sensorManager = MotionSensorManager(context.applicationContext)
     private val mapper = CursorMovementMapper()
     private val tiltDetector = TiltClickGestureDetector()
+    private val companionClient = HostCompanionClient()
     val calibrationManager = MotionCalibrationManager(settingsRepo)
+
+    private val _companionStatus = MutableStateFlow<CompanionStatus>(CompanionStatus.Unconfigured)
+    val companionStatus: StateFlow<CompanionStatus> = _companionStatus.asStateFlow()
+
+    private val _recenterStatus = MutableStateFlow<String?>(null)
+    val recenterStatus: StateFlow<String?> = _recenterStatus.asStateFlow()
 
     private val _tiltClickEvents = MutableSharedFlow<TiltClickAction>(extraBufferCapacity = 8)
     val tiltClickEvents: SharedFlow<TiltClickAction> = _tiltClickEvents.asSharedFlow()
@@ -189,13 +196,75 @@ class AirMouseEngine(
         }
     }
 
-    fun recenter() {
+    fun recalibratePhonePosition() {
         sessionNeutralQuat = latestQuat
         mapper.reset()
         tiltDetector.reset()
         suppressCursorForTilt = false
         smoothX = 0f
         smoothY = 0f
+    }
+
+    fun recenter() = recalibratePhonePosition()
+
+    fun refreshCompanionStatus() {
+        val cfg = _settings.value
+        scope.launch {
+            _companionStatus.value = companionClient.checkStatus(
+                cfg.companionHost,
+                cfg.companionPort,
+                cfg.companionToken
+            )
+        }
+    }
+
+    /**
+     * Moves the connected computer's actual cursor to display center via the authenticated
+     * NEXUS Host Companion, pausing motion & clearing pending deltas to prevent cursor jumps.
+     */
+    suspend fun recenterComputerCursor(): RecenterResult {
+        val cfg = _settings.value
+        val wasRunning = _runState.value == AirMouseRunState.RUNNING
+        if (wasRunning) {
+            pause()
+        } else {
+            mapper.reset()
+            smoothX = 0f
+            smoothY = 0f
+            hidController.releaseMouseButtons()
+        }
+
+        val result = companionClient.recenterCursor(
+            cfg.companionHost,
+            cfg.companionPort,
+            cfg.companionToken
+        )
+
+        when (result) {
+            is RecenterResult.Success -> {
+                _companionStatus.value = CompanionStatus.Connected(result.host, result.width, result.height)
+                _recenterStatus.value = "Cursor centered at (${result.x}, ${result.y}) on ${result.host}"
+            }
+            is RecenterResult.Failure -> {
+                if (cfg.companionHost.isBlank()) {
+                    _companionStatus.value = CompanionStatus.Unconfigured
+                } else {
+                    _companionStatus.value = CompanionStatus.Unavailable(result.reason)
+                }
+                _recenterStatus.value = result.reason
+            }
+        }
+
+        mapper.reset()
+        smoothX = 0f
+        smoothY = 0f
+        lastGyroTsNs = 0L
+        lastTiltTsNs = 0L
+
+        if (wasRunning) {
+            resume()
+        }
+        return result
     }
 
     fun testTiltClickAction(action: TiltClickAction) {
