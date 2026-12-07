@@ -30,6 +30,11 @@ import com.novapad.bthid.features.airmouse.ui.AirMouseCalibrationScreen
 import com.novapad.bthid.features.airmouse.ui.AirMouseDiagnosticsScreen
 import com.novapad.bthid.features.airmouse.ui.AirMouseScreen
 import com.novapad.bthid.features.airmouse.ui.AirMouseSettingsScreen
+import com.novapad.bthid.features.navigation.AdaptiveNavigationContainer
+import com.novapad.bthid.features.navigation.NavPanelId
+import com.novapad.bthid.features.navigation.NavigationLayoutCustomizerScreen
+import com.novapad.bthid.features.navigation.NavigationLayoutRepository
+import com.novapad.bthid.features.navigation.NavigationLayoutSettings
 import com.novapad.bthid.features.protools.*
 import com.novapad.bthid.model.NexusSettings
 import com.novapad.bthid.model.OrientationMode
@@ -56,7 +61,8 @@ enum class NexusRoute {
     AIR_MOUSE,
     AIR_MOUSE_SETTINGS,
     AIR_MOUSE_CALIBRATION,
-    AIR_MOUSE_DIAGNOSTICS
+    AIR_MOUSE_DIAGNOSTICS,
+    NAVIGATION_LAYOUT
 }
 
 @Composable
@@ -75,6 +81,8 @@ fun NexusRoot(
     val macroEngine = remember { MacroEngine(hidController) }
     val airMouseRepo = remember { AirMouseSettingsRepository(context.applicationContext) }
     val airMouseEngine = remember { AirMouseEngine(context.applicationContext, hidController, airMouseRepo) }
+    val navLayoutRepo = remember { NavigationLayoutRepository(context.applicationContext) }
+    val navLayoutSettings by navLayoutRepo.settings.collectAsState()
 
     DisposableEffect(Unit) {
         onDispose {
@@ -119,77 +127,66 @@ fun NexusRoot(
 
     val isHubRoute = route in setOf(NexusRoute.HOME, NexusRoute.DEVICES, NexusRoute.PROFILES, NexusRoute.SETTINGS)
 
+    val activePanel = when (route) {
+        NexusRoute.MOUSE -> NavPanelId.MOUSE
+        NexusRoute.AIR_MOUSE -> NavPanelId.AIR_MOUSE
+        NexusRoute.KEYBOARD -> NavPanelId.KEYBOARD
+        NexusRoute.GAMEPAD -> NavPanelId.GAMEPAD
+        else -> null
+    }
+
+    fun openPanel(panel: NavPanelId) {
+        when (panel) {
+            NavPanelId.MOUSE -> openMouse()
+            NavPanelId.AIR_MOUSE -> openAirMouse()
+            NavPanelId.KEYBOARD -> openKeyboard()
+            NavPanelId.GAMEPAD -> openGamepad()
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(NexusBackground)
             .systemBarsPadding()
     ) {
-        if (isLandscape) {
-            // ── Landscape: Compact Left Vertical Navigation Rail + Full Surface ──
-            Row(modifier = Modifier.fillMaxSize()) {
-                LandscapeNavRail(
+        AdaptiveNavigationContainer(
+            layoutSettings = navLayoutSettings,
+            isLandscape = isLandscape,
+            isHubRoute = isHubRoute,
+            activePanel = activePanel,
+            isHomeActive = route == NexusRoute.HOME,
+            onSelectPanel = ::openPanel,
+            onHome = { route = NexusRoute.HOME },
+            portraitHubBottomBar = {
+                PortraitBottomBar(
                     currentRoute = route,
-                    onMouse = ::openMouse,
-                    onAirMouse = ::openAirMouse,
-                    onKeyboard = ::openKeyboard,
-                    onGamepad = ::openGamepad,
-                    onHome = { route = NexusRoute.HOME }
+                    onSelect = { route = it }
                 )
-
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    NexusScreenContent(
-                        route = route,
-                        hidController = hidController,
-                        soundPlayer = soundPlayer,
-                        settings = settings,
-                        proToolsRepo = proToolsRepo,
-                        macroEngine = macroEngine,
-                        airMouseEngine = airMouseEngine,
-                        hasPermissions = hasPermissions,
-                        onRequestPermissions = onRequestPermissions,
-                        onMakeDiscoverable = onMakeDiscoverable,
-                        onEnableBluetooth = onEnableBluetooth,
-                        onOrientationChanged = onOrientationChanged,
-                        onNavigate = { route = it },
-                        onOpenMouse = ::openMouse,
-                        onOpenAirMouse = ::openAirMouse,
-                        onOpenKeyboard = ::openKeyboard,
-                        onOpenGamepad = ::openGamepad
-                    )
-                }
             }
-        } else {
-            // ── Portrait: Main Content + Bottom Navigation Bar on Hub Routes ──
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    NexusScreenContent(
-                        route = route,
-                        hidController = hidController,
-                        soundPlayer = soundPlayer,
-                        settings = settings,
-                        proToolsRepo = proToolsRepo,
-                        macroEngine = macroEngine,
-                        airMouseEngine = airMouseEngine,
-                        hasPermissions = hasPermissions,
-                        onRequestPermissions = onRequestPermissions,
-                        onMakeDiscoverable = onMakeDiscoverable,
-                        onEnableBluetooth = onEnableBluetooth,
-                        onOrientationChanged = onOrientationChanged,
-                        onNavigate = { route = it },
-                        onOpenMouse = ::openMouse,
-                        onOpenAirMouse = ::openAirMouse,
-                        onOpenKeyboard = ::openKeyboard,
-                        onOpenGamepad = ::openGamepad
-                    )
-                }
-
-                if (isHubRoute) {
-                    PortraitBottomBar(
-                        currentRoute = route,
-                        onSelect = { route = it }
-                    )
-                }
+        ) { contentModifier ->
+            Box(modifier = contentModifier) {
+                NexusScreenContent(
+                    route = route,
+                    hidController = hidController,
+                    soundPlayer = soundPlayer,
+                    settings = settings,
+                    proToolsRepo = proToolsRepo,
+                    macroEngine = macroEngine,
+                    airMouseEngine = airMouseEngine,
+                    navLayoutRepo = navLayoutRepo,
+                    navLayoutSettings = navLayoutSettings,
+                    hasPermissions = hasPermissions,
+                    onRequestPermissions = onRequestPermissions,
+                    onMakeDiscoverable = onMakeDiscoverable,
+                    onEnableBluetooth = onEnableBluetooth,
+                    onOrientationChanged = onOrientationChanged,
+                    onNavigate = { route = it },
+                    onOpenMouse = ::openMouse,
+                    onOpenAirMouse = ::openAirMouse,
+                    onOpenKeyboard = ::openKeyboard,
+                    onOpenGamepad = ::openGamepad
+                )
             }
         }
     }
@@ -204,6 +201,8 @@ private fun NexusScreenContent(
     proToolsRepo: ProToolsRepository,
     macroEngine: MacroEngine,
     airMouseEngine: AirMouseEngine,
+    navLayoutRepo: NavigationLayoutRepository,
+    navLayoutSettings: NavigationLayoutSettings,
     hasPermissions: Boolean,
     onRequestPermissions: () -> Unit,
     onMakeDiscoverable: () -> Unit,
@@ -228,6 +227,7 @@ private fun NexusScreenContent(
         NexusRoute.HOME -> HomeScreen(
             hidController = hidController,
             hasPermissions = hasPermissions,
+            navPanelOrder = navLayoutSettings.order,
             onRequestPermissions = onRequestPermissions,
             onOpenMouse = onOpenMouse,
             onOpenAirMouse = onOpenAirMouse,
@@ -260,6 +260,7 @@ private fun NexusScreenContent(
             onOpenMouseSettings = { onNavigate(NexusRoute.MOUSE_SETTINGS) },
             onOpenKeyboardSettings = { onNavigate(NexusRoute.KEYBOARD_SETTINGS) },
             onOpenGamepadSettings = { onNavigate(NexusRoute.GAMEPAD_SETTINGS) },
+            onOpenNavigationLayout = { onNavigate(NexusRoute.NAVIGATION_LAYOUT) },
             onOrientationChanged = onOrientationChanged
         )
         NexusRoute.MOUSE -> MouseScreen(
@@ -401,6 +402,10 @@ private fun NexusScreenContent(
             engine = airMouseEngine,
             hidController = hidController,
             onBack = { onNavigate(NexusRoute.AIR_MOUSE) }
+        )
+        NexusRoute.NAVIGATION_LAYOUT -> NavigationLayoutCustomizerScreen(
+            repo = navLayoutRepo,
+            onBack = { onNavigate(NexusRoute.SETTINGS) }
         )
     }
 }

@@ -41,12 +41,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.novapad.bthid.bluetooth.BluetoothHidController
 import com.novapad.bthid.bluetooth.HidConnectionState
+import com.novapad.bthid.features.navigation.NavPanelId
+import com.novapad.bthid.features.navigation.NavigationLayoutSettings
+import com.novapad.bthid.features.navigation.navPanelIcon
 import com.novapad.bthid.ui.theme.*
 
 @Composable
 fun HomeScreen(
     hidController: BluetoothHidController,
     hasPermissions: Boolean,
+    navPanelOrder: List<NavPanelId> = NavigationLayoutSettings.DEFAULT_ORDER,
     onRequestPermissions: () -> Unit,
     onOpenMouse: () -> Unit,
     onOpenAirMouse: () -> Unit,
@@ -251,48 +255,29 @@ fun HomeScreen(
             fontWeight = FontWeight.Bold
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            ModeHubCard(
-                title = "Touch\nMouse",
-                subtitle = "Touchpad",
-                icon = Icons.Outlined.Mouse,
-                isConnected = isConnected,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenMouse
-            )
-            ModeHubCard(
-                title = "Air\nMouse",
-                subtitle = "Motion",
-                icon = Icons.Outlined.ScreenRotation,
-                isConnected = isConnected,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenAirMouse
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            ModeHubCard(
-                title = "Keyboard",
-                subtitle = "Mech & Gaming",
-                icon = Icons.Outlined.Keyboard,
-                isConnected = isConnected,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenKeyboard
-            )
-            ModeHubCard(
-                title = "PS5 Controller",
-                subtitle = "DualSense",
-                icon = Icons.Outlined.SportsEsports,
-                isConnected = isConnected,
-                modifier = Modifier.weight(1f),
-                onClick = onOpenGamepad
-            )
+        navPanelOrder.chunked(2).forEach { rowPanels ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowPanels.forEach { panel ->
+                    ModeHubCard(
+                        title = panel.title,
+                        subtitle = panel.subtitle,
+                        icon = navPanelIcon(panel),
+                        isConnected = isConnected,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            when (panel) {
+                                NavPanelId.MOUSE -> onOpenMouse()
+                                NavPanelId.AIR_MOUSE -> onOpenAirMouse()
+                                NavPanelId.KEYBOARD -> onOpenKeyboard()
+                                NavPanelId.GAMEPAD -> onOpenGamepad()
+                            }
+                        }
+                    )
+                }
+            }
         }
 
         // ── Quick Actions ─────────────────────────────────────────────────

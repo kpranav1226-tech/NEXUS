@@ -236,6 +236,7 @@ fun SettingsScreen(
     onOpenMouseSettings: () -> Unit,
     onOpenKeyboardSettings: () -> Unit,
     onOpenGamepadSettings: () -> Unit,
+    onOpenNavigationLayout: () -> Unit,
     onOrientationChanged: (OrientationMode) -> Unit
 ) {
     Column(
@@ -252,6 +253,9 @@ fun SettingsScreen(
         SettingsNavRow("Mouse Settings", "Pointer speed, acceleration, scroll", Icons.Outlined.Mouse, onOpenMouseSettings)
         SettingsNavRow("Keyboard Settings", "Mechanical sound, macros", Icons.Outlined.Keyboard, onOpenKeyboardSettings)
         SettingsNavRow("Controller Layout", "Deadzone, curves, compatibility", Icons.Outlined.SportsEsports, onOpenGamepadSettings)
+
+        Text("PERSONALIZATION", color = NexusPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+        SettingsNavRow("Navigation Layout", "Reorder panels, left/right rail & bar placement", Icons.Outlined.DashboardCustomize, onOpenNavigationLayout)
 
         // Haptic Feedback Toggle
         Row(
