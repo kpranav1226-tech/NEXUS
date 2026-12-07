@@ -33,15 +33,18 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.NetworkCheck
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.WifiFind
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -55,12 +58,15 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,12 +102,60 @@ fun PcMonitorRootScreen(
     client: PcMonitorClient,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val discovery = remember { PcMonitorDiscovery(context.applicationContext) }
+    val discoveryState by discovery.state.collectAsState()
     val prefs by repository.preferencesFlow.collectAsState(initial = PcMonitorPreferences())
     val uiState by client.uiState.collectAsState()
     val scope = rememberCoroutineScope()
 
     var selectedTab by remember { mutableStateOf(PcMonitorTab.OVERVIEW) }
-    var showPairingDialog by remember { mutableStateOf(false) }
+    var showQrOrManualDialog by remember { mutableStateOf(false) }
+    var manualDialogInitialMode by remember { mutableStateOf(false) }
+    var pairingTarget by remember { mutableStateOf<DiscoveredPc?>(null) }
+    var autoReconnectAttempted by remember { mutableStateOf(false) }
+
+    // Automatically scan local Wi-Fi on open
+    LaunchedEffect(Unit) {
+        discovery.startScan(prefs.pairedPcs)
+    }
+
+    // Reconnect ONLY to previously paired & trusted PCs when discovered
+    LaunchedEffect(discoveryState.discoveredPcs, prefs.pairedPcs, prefs.autoReconnect) {
+        if (!autoReconnectAttempted &&
+            prefs.autoReconnect &&
+            uiState.connectionState == MonitorConnectionState.DISCONNECTED &&
+            prefs.pairedPcs.isNotEmpty()
+        ) {
+            val matchedDiscovered = discoveryState.discoveredPcs.firstOrNull { d ->
+                prefs.pairedPcs.any { p ->
+                    (d.companionId.isNotBlank() && p.companionId == d.companionId) ||
+                        (p.host == d.host && p.port == d.port)
+                }
+            }
+            if (matchedDiscovered != null) {
+                val trustedProfile = prefs.pairedPcs.first { p ->
+                    (matchedDiscovered.companionId.isNotBlank() && p.companionId == matchedDiscovered.companionId) ||
+                        (p.host == matchedDiscovered.host && p.port == matchedDiscovered.port)
+                }.copy(
+                    host = matchedDiscovered.host,
+                    port = matchedDiscovered.port,
+                    hostname = matchedDiscovered.hostname,
+                    os = matchedDiscovered.os
+                )
+                autoReconnectAttempted = true
+                repository.upsertPairedPc(trustedProfile)
+                client.updateSettings(prefs)
+                client.connect(trustedProfile)
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            discovery.stopScan()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -160,10 +214,13 @@ fun PcMonitorRootScreen(
                     )
                 }
             }
-            IconButton(onClick = { showPairingDialog = true }) {
+            IconButton(onClick = {
+                manualDialogInitialMode = false
+                showQrOrManualDialog = true
+            }) {
                 Icon(
-                    imageVector = Icons.Outlined.AddLink,
-                    contentDescription = "Pair PC",
+                    imageVector = Icons.Outlined.QrCodeScanner,
+                    contentDescription = "QR Pairing",
                     tint = NexusPrimary
                 )
             }
@@ -257,13 +314,43 @@ fun PcMonitorRootScreen(
         // ── Screen Content ────────────────────────────────────────────────
         val snapshot = uiState.snapshot
         if (selectedTab != PcMonitorTab.SETTINGS && snapshot == null) {
-            DisconnectedMonitorView(
+            DeviceDiscoveryScreen(
                 prefs = prefs,
                 uiState = uiState,
-                onPairClick = { showPairingDialog = true },
-                onConnectClick = { pc ->
+                discoveryState = discoveryState,
+                onScanAgain = { discovery.startScan(prefs.pairedPcs) },
+                onSelectDiscovered = { pc ->
+                    val trusted = prefs.pairedPcs.firstOrNull {
+                        (pc.companionId.isNotBlank() && it.companionId == pc.companionId) ||
+                            (it.host == pc.host && it.port == pc.port)
+                    }
+                    if (trusted != null) {
+                        val updated = trusted.copy(
+                            host = pc.host,
+                            port = pc.port,
+                            hostname = pc.hostname,
+                            os = pc.os
+                        )
+                        scope.launch {
+                            repository.upsertPairedPc(updated)
+                            client.updateSettings(prefs)
+                            client.connect(updated)
+                        }
+                    } else {
+                        pairingTarget = pc
+                    }
+                },
+                onConnectSaved = { pc ->
                     client.updateSettings(prefs)
                     client.connect(pc)
+                },
+                onOpenQrPairing = {
+                    manualDialogInitialMode = false
+                    showQrOrManualDialog = true
+                },
+                onOpenManualIp = {
+                    manualDialogInitialMode = true
+                    showQrOrManualDialog = true
                 },
                 onOpenSettings = { selectedTab = PcMonitorTab.SETTINGS }
             )
@@ -282,22 +369,42 @@ fun PcMonitorRootScreen(
                     prefs = prefs,
                     repository = repository,
                     client = client,
-                    onPairClick = { showPairingDialog = true }
+                    onPairClick = {
+                        manualDialogInitialMode = false
+                        showQrOrManualDialog = true
+                    }
                 )
             }
         }
     }
 
-    if (showPairingDialog) {
+    pairingTarget?.let { target ->
+        OneTimeCodePairingDialog(
+            target = target,
+            client = client,
+            onDismiss = { pairingTarget = null },
+            onPaired = { profile ->
+                scope.launch {
+                    repository.upsertPairedPc(profile)
+                    client.updateSettings(prefs.copy(pairedPcs = prefs.pairedPcs + profile, activePcId = profile.id))
+                    client.connect(profile)
+                    pairingTarget = null
+                }
+            }
+        )
+    }
+
+    if (showQrOrManualDialog) {
         PairPcDialog(
             client = client,
-            onDismiss = { showPairingDialog = false },
+            startInManualMode = manualDialogInitialMode,
+            onDismiss = { showQrOrManualDialog = false },
             onSaveAndConnect = { profile ->
                 scope.launch {
                     repository.upsertPairedPc(profile)
                     client.updateSettings(prefs.copy(pairedPcs = prefs.pairedPcs + profile, activePcId = profile.id))
                     client.connect(profile)
-                    showPairingDialog = false
+                    showQrOrManualDialog = false
                 }
             }
         )
@@ -305,13 +412,19 @@ fun PcMonitorRootScreen(
 }
 
 @Composable
-private fun DisconnectedMonitorView(
+private fun DeviceDiscoveryScreen(
     prefs: PcMonitorPreferences,
     uiState: PcMonitorUiState,
-    onPairClick: () -> Unit,
-    onConnectClick: (PairedPcProfile) -> Unit,
+    discoveryState: DiscoveryUiState,
+    onScanAgain: () -> Unit,
+    onSelectDiscovered: (DiscoveredPc) -> Unit,
+    onConnectSaved: (PairedPcProfile) -> Unit,
+    onOpenQrPairing: () -> Unit,
+    onOpenManualIp: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    var showAdvanced by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -319,58 +432,141 @@ private fun DisconnectedMonitorView(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // ── Discovery Status Header ───────────────────────────────────────
         NexusPanel(modifier = Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Computer,
-                        contentDescription = null,
-                        tint = NexusPrimary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Column {
+                    if (discoveryState.scanState == DiscoveryScanState.SEARCHING ||
+                        uiState.connectionState == MonitorConnectionState.CONNECTING
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            color = NexusPrimary,
+                            strokeWidth = 2.5.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.WifiFind,
+                            contentDescription = null,
+                            tint = when (discoveryState.scanState) {
+                                DiscoveryScanState.FOUND -> NexusPrimary
+                                DiscoveryScanState.NETWORK_UNAVAILABLE,
+                                DiscoveryScanState.BLOCKED_OR_ERROR -> NexusError
+                                else -> NexusSecondary
+                            },
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        val headline = when (uiState.connectionState) {
+                            MonitorConnectionState.CONNECTING -> "Connecting..."
+                            MonitorConnectionState.AUTH_FAILED,
+                            MonitorConnectionState.TLS_ERROR,
+                            MonitorConnectionState.ERROR -> "Connection failed"
+                            else -> discoveryState.scanState.label
+                        }
                         Text(
-                            text = "Connect to Windows Companion",
+                            text = headline,
                             color = NexusTextPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = uiState.statusDetail,
+                            text = if (uiState.connectionState == MonitorConnectionState.DISCONNECTED) {
+                                discoveryState.statusMessage
+                            } else {
+                                uiState.statusDetail
+                            },
                             color = NexusTextSecondary,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
                         )
                     }
                 }
-                Text(
-                    text = "Run nexus_pc_monitor.py on your Windows PC, then paste its Pairing Payload JSON or enter the IP, port (47725), and token.",
-                    color = NexusTextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = onPairClick,
+                        onClick = onScanAgain,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = NexusPrimary,
                             contentColor = NexusBackground
                         )
                     ) {
-                        Text("Pair New PC", fontWeight = FontWeight.Bold)
+                        Text("Scan Again", fontWeight = FontWeight.Bold)
                     }
-                    OutlinedButton(onClick = onOpenSettings) {
-                        Text("Settings", color = NexusTextPrimary)
+                    OutlinedButton(onClick = onOpenQrPairing) {
+                        Text("QR Pairing", color = NexusTextPrimary)
                     }
                 }
             }
         }
 
-        if (prefs.pairedPcs.isNotEmpty()) {
-            NexusSectionTitle("Paired Computers")
-            prefs.pairedPcs.forEach { pc ->
+        // ── Discovered Windows Computers ──────────────────────────────────
+        if (discoveryState.discoveredPcs.isNotEmpty()) {
+            NexusSectionTitle("Discovered Windows PCs")
+            discoveryState.discoveredPcs.forEach { pc ->
+                NexusPanel(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = pc.hostname,
+                                color = NexusTextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${pc.os} • Companion Available (${pc.discoverySource})",
+                                color = NexusSecondary,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                text = if (pc.isPaired) {
+                                    "Paired & Trusted • TLS Ready"
+                                } else {
+                                    "Pairing required • 6-digit code"
+                                },
+                                color = if (pc.isPaired) NexusPrimary else NexusWarning,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Button(
+                            onClick = { onSelectDiscovered(pc) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (pc.isPaired) NexusPrimary else NexusSecondary,
+                                contentColor = NexusBackground
+                            )
+                        ) {
+                            Text(
+                                text = if (pc.isPaired) "Connect" else "Pair",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Previously Paired PCs (if offline / not currently discovered) ──
+        val offlinePaired = prefs.pairedPcs.filter { saved ->
+            discoveryState.discoveredPcs.none { d ->
+                (d.companionId.isNotBlank() && d.companionId == saved.companionId) ||
+                    (d.host == saved.host && d.port == saved.port)
+            }
+        }
+        if (offlinePaired.isNotEmpty()) {
+            NexusSectionTitle("Saved Paired PCs")
+            offlinePaired.forEach { pc ->
                 NexusPanel(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -385,26 +581,148 @@ private fun DisconnectedMonitorView(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "${pc.host}:${pc.port} • TLS ${pc.certSha256.take(12).ifBlank { "TOFU" }}",
+                                text = "${pc.os} • Companion unavailable on LAN",
                                 color = NexusTextSecondary,
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace
+                                fontSize = 12.sp
                             )
                         }
-                        Button(
-                            onClick = { onConnectClick(pc) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = NexusSecondary,
-                                contentColor = NexusBackground
-                            )
-                        ) {
-                            Text("Connect", fontWeight = FontWeight.Bold)
+                        OutlinedButton(onClick = { onConnectSaved(pc) }) {
+                            Text("Retry", color = NexusTextPrimary)
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Advanced Options (Manual IP Fallback) ─────────────────────────
+        NexusPanel(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAdvanced = !showAdvanced },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Advanced Options",
+                        color = NexusTextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (showAdvanced) "Hide" else "Show",
+                        color = NexusPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (showAdvanced) {
+                    Text(
+                        text = "Phone and PC must be on the same Wi-Fi network. If router AP isolation or mDNS blocking prevents discovery, use Connect by IP or QR Pairing.",
+                        color = NexusTextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onOpenManualIp) {
+                            Text("Connect by IP", color = NexusTextPrimary)
+                        }
+                        OutlinedButton(onClick = onOpenSettings) {
+                            Text("Monitor Settings", color = NexusTextPrimary)
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun OneTimeCodePairingDialog(
+    target: DiscoveredPc,
+    client: PcMonitorClient,
+    onDismiss: () -> Unit,
+    onPaired: (PairedPcProfile) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var challenge by remember { mutableStateOf<PairingChallenge?>(null) }
+    var codeInput by remember { mutableStateOf("") }
+    var statusText by remember { mutableStateOf("Requesting 6-digit pairing code from ${target.hostname}...") }
+    var isBusy by remember { mutableStateOf(true) }
+
+    LaunchedEffect(target) {
+        isBusy = true
+        val res = client.initiatePairing(target.host, target.port, target.certSha256Full)
+        isBusy = false
+        res.onSuccess { ch ->
+            challenge = ch
+            statusText = "Enter the 6-digit one-time code displayed in the NEXUS Companion window on ${ch.hostname}."
+        }.onFailure { err ->
+            statusText = "Pairing request failed: ${err.message}"
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = NexusSurface,
+        title = {
+            Text("Pair with ${target.hostname}", color = NexusTextPrimary, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(statusText, color = NexusTextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+                if (challenge != null) {
+                    OutlinedTextField(
+                        value = codeInput,
+                        onValueChange = { next -> codeInput = next.filter(Char::isDigit).take(6) },
+                        label = { Text("6-Digit Pairing Code") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = NexusTextPrimary,
+                            unfocusedTextColor = NexusTextPrimary,
+                            focusedBorderColor = NexusPrimary,
+                            unfocusedBorderColor = NexusBorder,
+                            focusedLabelColor = NexusPrimary,
+                            unfocusedLabelColor = NexusTextSecondary
+                        )
+                    )
+                    Text(
+                        text = "TLS SHA-256: ${challenge!!.certSha256.take(20)}...",
+                        color = NexusTextSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !isBusy && challenge != null && codeInput.length == 6,
+                onClick = {
+                    val ch = challenge ?: return@TextButton
+                    isBusy = true
+                    statusText = "Verifying code over TLS..."
+                    scope.launch {
+                        val res = client.completePairing(ch, codeInput)
+                        isBusy = false
+                        res.onSuccess { profile ->
+                            onPaired(profile)
+                        }.onFailure { err ->
+                            statusText = "Verification failed: ${err.message}"
+                        }
+                    }
+                }
+            ) {
+                Text(if (isBusy) "Working..." else "Verify & Pair", color = NexusPrimary)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = NexusTextSecondary)
+            }
+        }
+    )
 }
 
 @Composable
@@ -1190,11 +1508,14 @@ private fun MonitoringSettingsTab(
 @Composable
 private fun PairPcDialog(
     client: PcMonitorClient,
+    startInManualMode: Boolean = false,
     onDismiss: () -> Unit,
     onSaveAndConnect: (PairedPcProfile) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    var manualMode by remember(startInManualMode) { mutableStateOf(startInManualMode) }
     var payloadInput by remember { mutableStateOf("") }
+    var companionId by remember { mutableStateOf("") }
     var host by remember { mutableStateOf("") }
     var portText by remember { mutableStateOf("47725") }
     var token by remember { mutableStateOf("") }
@@ -1216,69 +1537,92 @@ private fun PairPcDialog(
         onDismissRequest = onDismiss,
         containerColor = NexusSurface,
         title = {
-            Text("Pair Windows Companion", color = NexusTextPrimary, fontWeight = FontWeight.Bold)
+            Text(
+                text = if (manualMode) "Advanced: Connect by IP" else "QR Pairing",
+                color = NexusTextPrimary,
+                fontWeight = FontWeight.Bold
+            )
         },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
-                    value = payloadInput,
-                    onValueChange = { raw ->
-                        payloadInput = raw
-                        TelemetryJsonParser.parsePairingPayload(raw)?.let { parsed ->
-                            host = parsed.host
-                            portText = parsed.port.toString()
-                            token = parsed.token
-                            certSha = parsed.certSha256
-                            hostname = parsed.hostname
-                            testStatus = "Parsed pairing payload for ${parsed.hostname}"
-                        }
-                    },
-                    label = { Text("Paste Pairing JSON (from Companion)") },
-                    colors = fieldColors,
-                    maxLines = 3
-                )
-                OutlinedTextField(
-                    value = host,
-                    onValueChange = { host = it },
-                    label = { Text("PC IP Address") },
-                    colors = fieldColors,
-                    singleLine = true
-                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = portText,
-                        onValueChange = { portText = it.filter(Char::isDigit) },
-                        label = { Text("Port") },
-                        colors = fieldColors,
-                        singleLine = true,
+                    OutlinedButton(
+                        onClick = { manualMode = false },
                         modifier = Modifier.weight(1f)
-                    )
+                    ) {
+                        Text("QR Payload", color = if (!manualMode) NexusPrimary else NexusTextSecondary, fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { manualMode = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Manual IP", color = if (manualMode) NexusPrimary else NexusTextSecondary, fontSize = 12.sp)
+                    }
+                }
+                if (!manualMode) {
                     OutlinedTextField(
-                        value = hostname,
-                        onValueChange = { hostname = it },
-                        label = { Text("Name") },
+                        value = payloadInput,
+                        onValueChange = { raw ->
+                            payloadInput = raw
+                            TelemetryJsonParser.parsePairingPayload(raw)?.let { parsed ->
+                                companionId = parsed.companionId
+                                host = parsed.host
+                                portText = parsed.port.toString()
+                                token = parsed.token
+                                certSha = parsed.certSha256
+                                hostname = parsed.hostname
+                                testStatus = "Parsed QR payload for ${parsed.hostname} (${parsed.host}:${parsed.port})"
+                            }
+                        },
+                        label = { Text("Paste QR / Companion Payload JSON") },
                         colors = fieldColors,
-                        singleLine = true,
-                        modifier = Modifier.weight(1.5f)
+                        maxLines = 4
                     )
                 }
-                OutlinedTextField(
-                    value = token,
-                    onValueChange = { token = it },
-                    label = { Text("Pairing Token") },
-                    colors = fieldColors,
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = certSha,
-                    onValueChange = { certSha = it },
-                    label = { Text("TLS SHA-256 (optional TOFU)") },
-                    colors = fieldColors,
-                    singleLine = true
-                )
+                if (manualMode || host.isNotBlank()) {
+                    OutlinedTextField(
+                        value = host,
+                        onValueChange = { host = it },
+                        label = { Text("PC IP Address") },
+                        colors = fieldColors,
+                        singleLine = true
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = portText,
+                            onValueChange = { portText = it.filter(Char::isDigit) },
+                            label = { Text("Port") },
+                            colors = fieldColors,
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = hostname,
+                            onValueChange = { hostname = it },
+                            label = { Text("Name") },
+                            colors = fieldColors,
+                            singleLine = true,
+                            modifier = Modifier.weight(1.5f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = token,
+                        onValueChange = { token = it },
+                        label = { Text("Pairing Token") },
+                        colors = fieldColors,
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = certSha,
+                        onValueChange = { certSha = it },
+                        label = { Text("TLS SHA-256 (optional TOFU)") },
+                        colors = fieldColors,
+                        singleLine = true
+                    )
+                }
                 testStatus?.let {
                     Text(it, color = NexusSecondary, fontSize = 12.sp)
                 }
@@ -1292,6 +1636,7 @@ private fun PairPcDialog(
                         testing = true
                         testStatus = "Testing TLS handshake..."
                         val profile = PairedPcProfile(
+                            companionId = companionId,
                             hostname = hostname.ifBlank { host },
                             host = host.trim(),
                             port = portText.toIntOrNull() ?: 47725,

@@ -68,11 +68,46 @@ enum class MonitorConnectionState(val label: String) {
 
 data class PairedPcProfile(
     val id: String = UUID.randomUUID().toString(),
+    val companionId: String = "",
     val hostname: String,
+    val os: String = "Windows",
     val host: String,
     val port: Int = 47725,
     val token: String,
     val certSha256: String
+)
+
+enum class DiscoveryScanState(val label: String) {
+    IDLE("Idle"),
+    SEARCHING("Searching"),
+    FOUND("Device found"),
+    NO_DEVICES("Companion unavailable"),
+    NETWORK_UNAVAILABLE("Local Wi-Fi required"),
+    BLOCKED_OR_ERROR("Discovery blocked")
+}
+
+data class DiscoveredPc(
+    val companionId: String,
+    val serviceName: String,
+    val hostname: String,
+    val os: String,
+    val host: String,
+    val port: Int,
+    val certFingerprintHint: String,
+    val certSha256Full: String = "",
+    val isPaired: Boolean = false,
+    val discoverySource: String = "mDNS"
+)
+
+data class PairingChallenge(
+    val challengeId: String,
+    val companionId: String,
+    val hostname: String,
+    val os: String,
+    val host: String,
+    val port: Int,
+    val certSha256: String,
+    val expiresInSeconds: Int
 )
 
 data class AlertThresholds(
@@ -364,10 +399,12 @@ object TelemetryJsonParser {
             val cert = obj.optString("certSha256", "").trim().uppercase()
             val port = obj.optInt("port", 47725)
             val hostname = obj.optString("hostname", host).ifBlank { host }
+            val companionId = obj.optString("companionId", "")
             if (host.isEmpty() || token.isEmpty() || port !in 1..65535) {
                 null
             } else {
                 PairedPcProfile(
+                    companionId = companionId,
                     hostname = hostname,
                     host = host,
                     port = port,

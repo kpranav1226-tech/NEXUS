@@ -20,10 +20,12 @@ import secrets
 import shutil
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import threading
 import time
+import uuid
 import winreg
 from pathlib import Path
 from typing import Any
@@ -41,6 +43,10 @@ KEY_FILE = CERT_DIR / "nexus_monitor.key"
 CONFIG_FILE = BASE_DIR / "pairing_config.json"
 
 DEFAULT_PORT = 47725
+DISCOVERY_UDP_PORT = 47724
+MDNS_ADDR = "224.0.0.251"
+MDNS_PORT = 5353
+MDNS_SERVICE_TYPE = "_nexus-pc._tcp.local."
 APP_VERSION = "1.0.0"
 
 
@@ -123,12 +129,13 @@ def ensure_tls_certificate() -> tuple[Path, Path, str]:
 
 
 class PairingManager:
-    """Manages pairing token and authorized/revoked Android devices."""
+    """Manages companion identity, pairing token, one-time pairing codes, and device trust."""
 
     def __init__(self, path: Path = CONFIG_FILE) -> None:
         self.path = path
         self._lock = threading.Lock()
         self._mtime = 0.0
+        self._challenges: dict[str, dict[str, Any]] = {}
         self.data = self._load_or_init()
 
     def _load_or_init(self) -> dict[str, Any]:
@@ -138,10 +145,14 @@ class PairingManager:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
                 if isinstance(data, dict) and data.get("token"):
                     data.setdefault("devices", {})
+                    if not data.get("companionId"):
+                        data["companionId"] = str(uuid.uuid4())
+                        self._save(data)
                     return data
             except Exception:
                 pass
         data = {
+            "companionId": str(uuid.uuid4()),
             "token": secrets.token_urlsafe(24),
             "createdAt": int(time.time()),
             "devices": {},
@@ -167,9 +178,78 @@ class PairingManager:
             pass
 
     @property
+    def companion_id(self) -> str:
+        with self._lock:
+            return str(self.data["companionId"])
+
+    @property
     def token(self) -> str:
         with self._lock:
             return str(self.data["token"])
+
+    def create_pairing_challenge(self, device_id: str | None, device_name: str | None) -> tuple[str, int, str]:
+        """Generate a 120-second one-time 6-digit pairing code shown only on the PC console."""
+        dev_id = (device_id or "unknown-device").strip()[:64]
+        dev_name = (device_name or "Android Device").strip()[:64]
+        challenge_id = secrets.token_urlsafe(12)
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        expires_in = 120
+        now = time.time()
+        with self._lock:
+            # Prune expired challenges
+            self._challenges = {
+                k: v for k, v in self._challenges.items() if v["expiresAt"] > now
+            }
+            self._challenges[challenge_id] = {
+                "code": code,
+                "deviceId": dev_id,
+                "deviceName": dev_name,
+                "expiresAt": now + expires_in,
+            }
+        print("\n" + "*" * 60)
+        print(f"  [PAIRING REQUEST] From: {dev_name} ({dev_id})")
+        print(f"  ONE-TIME PAIRING CODE:  {code}   (expires in {expires_in}s)")
+        print("*" * 60 + "\n", flush=True)
+        return challenge_id, expires_in, dev_name
+
+    def verify_pairing_challenge(
+        self,
+        challenge_id: str | None,
+        code: str | None,
+        device_id: str | None,
+        device_name: str | None,
+    ) -> tuple[bool, str, str | None]:
+        """Verify 6-digit one-time pairing code and issue pairing token."""
+        if not challenge_id or not code:
+            return False, "MISSING_CODE", None
+        dev_id = (device_id or "unknown-device").strip()[:64]
+        now = time.time()
+        with self._lock:
+            self._refresh_if_changed()
+            ch = self._challenges.get(str(challenge_id))
+            if not ch:
+                return False, "INVALID_CHALLENGE", None
+            if ch["expiresAt"] < now:
+                self._challenges.pop(str(challenge_id), None)
+                return False, "CODE_EXPIRED", None
+            if ch["deviceId"] != dev_id:
+                return False, "DEVICE_MISMATCH", None
+            if not secrets.compare_digest(str(code).strip(), ch["code"]):
+                return False, "INVALID_CODE", None
+
+            self._challenges.pop(str(challenge_id), None)
+            devices = self.data.setdefault("devices", {})
+            ts = int(now)
+            devices[dev_id] = {
+                "deviceId": dev_id,
+                "deviceName": (device_name or ch["deviceName"] or "Android Device")[:64],
+                "pairedAt": ts,
+                "lastSeenAt": ts,
+                "revoked": False,
+            }
+            self._save(self.data)
+            print(f"[PAIRED] Device '{devices[dev_id]['deviceName']}' ({dev_id}) authenticated.", flush=True)
+            return True, "OK", str(self.data["token"])
 
     def rotate_token(self) -> str:
         with self._lock:
@@ -337,8 +417,29 @@ class TelemetryCollector:
         self._last_disk = psutil.disk_io_counters()
         self._last_ts = time.monotonic()
         self._nvidia_smi = shutil.which("nvidia-smi")
-        self._cached_slow: dict[str, Any] = {}
+        self._cached_slow: dict[str, Any] = {
+            "thermals": {
+                "cpuTempC": None,
+                "cpuTempStatus": "UNAVAILABLE",
+                "gpuTempC": None,
+                "gpuTempStatus": "UNAVAILABLE",
+                "fans": [],
+                "fanStatus": "UNAVAILABLE",
+                "sensorSource": "WARMING_UP",
+            },
+            "nv_gpu": None,
+            "wifi": {"ssid": None, "signalPercent": None},
+        }
         self._last_slow_ts = 0.0
+        threading.Thread(target=self._refresh_slow_sensors, daemon=True).start()
+
+    def _refresh_slow_sensors(self) -> None:
+        thermals = self._probe_thermals_and_fans()
+        nv_gpu = self._probe_nvidia_gpu()
+        wifi = self._probe_wifi_info()
+        with self._lock:
+            self._cached_slow = {"thermals": thermals, "nv_gpu": nv_gpu, "wifi": wifi}
+            self._last_slow_ts = time.monotonic()
 
     def _probe_thermals_and_fans(self) -> dict[str, Any]:
         """Probe real thermal/fan sensors in a single PowerShell invocation. Never fabricates temperatures."""
@@ -704,11 +805,282 @@ $result | ConvertTo-Json -Depth 4 -Compress
             }
 
 
+def _encode_dns_name(name: str) -> bytes:
+    parts = [p.encode("utf-8") for p in name.strip(".").split(".") if p]
+    out = bytearray()
+    for p in parts:
+        out.append(len(p))
+        out.extend(p)
+    out.append(0)
+    return bytes(out)
+
+
+def _decode_dns_name(packet: bytes, offset: int) -> tuple[str, int]:
+    labels: list[str] = []
+    jumped = False
+    orig_offset = offset
+    seen: set[int] = set()
+    while offset < len(packet):
+        if offset in seen:
+            break
+        seen.add(offset)
+        length = packet[offset]
+        if length == 0:
+            offset += 1
+            break
+        if (length & 0xC0) == 0xC0:
+            if offset + 1 >= len(packet):
+                break
+            ptr = ((length & 0x3F) << 8) | packet[offset + 1]
+            if not jumped:
+                orig_offset = offset + 2
+            offset = ptr
+            jumped = True
+            continue
+        offset += 1
+        labels.append(packet[offset : offset + length].decode("utf-8", errors="replace"))
+        offset += length
+    return ".".join(labels) + ".", (orig_offset if jumped else offset)
+
+
+class MdnsServiceAdvertiser:
+    """
+    Pure-Python RFC 6762 / 6763 DNS-SD/mDNS responder for `_nexus-pc._tcp.local.`.
+    Advertises ONLY public non-secret metadata (hostname, OS, port, companionId, cert hint).
+    """
+
+    def __init__(
+        self,
+        hostname: str,
+        os_name: str,
+        port: int,
+        companion_id: str,
+        cert_sha256: str,
+    ) -> None:
+        safe_host = "".join(c if c.isalnum() or c in "-_" else "-" for c in hostname).strip("-") or "nexus-pc"
+        self.instance_name = f"{safe_host}.{MDNS_SERVICE_TYPE}"
+        self.target_host = f"{safe_host}.local."
+        self.port = port
+        self.txt_items = [
+            f"v=1",
+            f"id={companion_id}",
+            f"host={hostname}",
+            f"os={os_name}",
+            f"fp={cert_sha256[:16]}",
+            f"ver={APP_VERSION}",
+        ]
+        self._stop = threading.Event()
+        self._socks: list[socket.socket] = []
+        self._threads: list[threading.Thread] = []
+
+    def _build_txt_rdata(self) -> bytes:
+        out = bytearray()
+        for item in self.txt_items:
+            raw = item.encode("utf-8")[:255]
+            out.append(len(raw))
+            out.extend(raw)
+        return bytes(out)
+
+    def _build_response_packet(self, ip_str: str, ttl: int = 120) -> bytes:
+        # DNS header: ID=0, Flags=0x8400 (Response + Authoritative), QD=0, AN=4, NS=0, AR=0
+        header = struct.pack("!HHHHHH", 0, 0x8400, 0, 4, 0, 0)
+
+        ptr_rdata = _encode_dns_name(self.instance_name)
+        ptr_rr = (
+            _encode_dns_name(MDNS_SERVICE_TYPE)
+            + struct.pack("!HHIH", 12, 1, ttl, len(ptr_rdata))
+            + ptr_rdata
+        )
+
+        srv_rdata = struct.pack("!HHH", 0, 0, self.port) + _encode_dns_name(self.target_host)
+        srv_rr = (
+            _encode_dns_name(self.instance_name)
+            + struct.pack("!HHIH", 33, 0x8001, ttl, len(srv_rdata))
+            + srv_rdata
+        )
+
+        txt_rdata = self._build_txt_rdata()
+        txt_rr = (
+            _encode_dns_name(self.instance_name)
+            + struct.pack("!HHIH", 16, 0x8001, ttl, len(txt_rdata))
+            + txt_rdata
+        )
+
+        a_rdata = socket.inet_aton(ip_str)
+        a_rr = (
+            _encode_dns_name(self.target_host)
+            + struct.pack("!HHIH", 1, 0x8001, ttl, len(a_rdata))
+            + a_rdata
+        )
+
+        return header + ptr_rr + srv_rr + txt_rr + a_rr
+
+    def start(self) -> None:
+        ips = _local_ipv4_addresses()
+        primary_ip = ips[0] if ips else "127.0.0.1"
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("", MDNS_PORT))
+            for ip in ips or ["0.0.0.0"]:
+                try:
+                    mreq = socket.inet_aton(MDNS_ADDR) + socket.inet_aton(ip)
+                    sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+                except OSError:
+                    pass
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+            sock.settimeout(1.0)
+            self._socks.append(sock)
+
+            t_recv = threading.Thread(target=self._serve_loop, args=(sock, primary_ip), daemon=True)
+            t_ann = threading.Thread(target=self._announce_loop, args=(sock, primary_ip), daemon=True)
+            self._threads.extend([t_recv, t_ann])
+            t_recv.start()
+            t_ann.start()
+        except OSError:
+            pass
+
+    def _serve_loop(self, sock: socket.socket, primary_ip: str) -> None:
+        targets = {
+            MDNS_SERVICE_TYPE.lower(),
+            "_services._dns-sd._udp.local.",
+            self.instance_name.lower(),
+            self.target_host.lower(),
+        }
+        while not self._stop.is_set():
+            try:
+                data, addr = sock.recvfrom(4096)
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            if len(data) < 12:
+                continue
+            flags, qdcount = struct.unpack("!HH", data[2:6])
+            if (flags & 0x8000) != 0 or qdcount == 0:
+                continue
+            offset = 12
+            matched = False
+            for _ in range(min(qdcount, 12)):
+                qname, offset = _decode_dns_name(data, offset)
+                if offset + 4 > len(data):
+                    break
+                offset += 4
+                if qname.lower() in targets:
+                    matched = True
+            if matched:
+                ips = _local_ipv4_addresses()
+                ip_to_send = ips[0] if ips else primary_ip
+                pkt = self._build_response_packet(ip_to_send, ttl=120)
+                try:
+                    sock.sendto(pkt, (MDNS_ADDR, MDNS_PORT))
+                except OSError:
+                    pass
+
+    def _announce_loop(self, sock: socket.socket, primary_ip: str) -> None:
+        while not self._stop.is_set():
+            ips = _local_ipv4_addresses()
+            ip_to_send = ips[0] if ips else primary_ip
+            pkt = self._build_response_packet(ip_to_send, ttl=120)
+            try:
+                sock.sendto(pkt, (MDNS_ADDR, MDNS_PORT))
+            except OSError:
+                pass
+            self._stop.wait(25.0)
+
+    def stop(self) -> None:
+        self._stop.set()
+        ips = _local_ipv4_addresses()
+        primary_ip = ips[0] if ips else "127.0.0.1"
+        goodbye = self._build_response_packet(primary_ip, ttl=0)
+        for sock in self._socks:
+            try:
+                sock.sendto(goodbye, (MDNS_ADDR, MDNS_PORT))
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
+class UdpDiscoveryResponder:
+    """
+    Lightweight local-subnet UDP discovery responder on DISCOVERY_UDP_PORT (47724).
+    Supplements mDNS when routers restrict multicast 224.0.0.251.
+    Never broadcasts tokens or secret credentials.
+    """
+
+    def __init__(
+        self,
+        hostname: str,
+        os_name: str,
+        tls_port: int,
+        companion_id: str,
+        cert_sha256: str,
+    ) -> None:
+        self.hostname = hostname
+        self.os_name = os_name
+        self.tls_port = tls_port
+        self.companion_id = companion_id
+        self.cert_sha256 = cert_sha256
+        self._stop = threading.Event()
+        self._sock: socket.socket | None = None
+
+    def start(self) -> None:
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("0.0.0.0", DISCOVERY_UDP_PORT))
+            sock.settimeout(1.0)
+            self._sock = sock
+            t = threading.Thread(target=self._loop, daemon=True)
+            t.start()
+        except OSError:
+            pass
+
+    def _loop(self) -> None:
+        assert self._sock is not None
+        while not self._stop.is_set():
+            try:
+                data, addr = self._sock.recvfrom(1024)
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            if b"NEXUS_DISCOVER_V1" not in data:
+                continue
+            ips = _local_ipv4_addresses()
+            reply = {
+                "service": "NEXUS_PC_MONITOR",
+                "version": APP_VERSION,
+                "companionId": self.companion_id,
+                "hostname": self.hostname,
+                "os": self.os_name,
+                "host": ips[0] if ips else addr[0],
+                "port": self.tls_port,
+                "certSha256": self.cert_sha256,
+            }
+            try:
+                self._sock.sendto(json.dumps(reply).encode("utf-8"), addr)
+            except OSError:
+                pass
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._sock:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+
+
 def handle_client(
     conn: ssl.SSLSocket,
     addr: tuple[str, int],
     pairing: PairingManager,
     collector: TelemetryCollector,
+    cert_fingerprint: str,
 ) -> None:
     try:
         conn.settimeout(15.0)
@@ -735,23 +1107,65 @@ def handle_client(
                 device_id = req.get("deviceId")
                 device_name = req.get("deviceName")
 
+                # Pre-pairing / discovery-verification commands (no telemetry exposed!)
+                if cmd == "PING":
+                    resp = {
+                        "ok": True,
+                        "cmd": "PING",
+                        "companionId": pairing.companion_id,
+                        "hostname": collector.static.hostname,
+                        "os": collector.static.os_name,
+                        "version": APP_VERSION,
+                    }
+                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+                    continue
+                elif cmd == "PAIR_REQUEST":
+                    ch_id, expires_in, _ = pairing.create_pairing_challenge(device_id, device_name)
+                    resp = {
+                        "ok": True,
+                        "cmd": "PAIR_REQUEST",
+                        "challengeId": ch_id,
+                        "expiresIn": expires_in,
+                        "companionId": pairing.companion_id,
+                        "hostname": collector.static.hostname,
+                        "os": collector.static.os_name,
+                    }
+                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+                    continue
+                elif cmd == "PAIR_COMPLETE":
+                    ok_pair, reason, issued_token = pairing.verify_pairing_challenge(
+                        req.get("challengeId"),
+                        req.get("code"),
+                        device_id,
+                        device_name,
+                    )
+                    if not ok_pair:
+                        resp = {"ok": False, "error": reason}
+                    else:
+                        resp = {
+                            "ok": True,
+                            "cmd": "PAIR_COMPLETE",
+                            "companionId": pairing.companion_id,
+                            "hostname": collector.static.hostname,
+                            "os": collector.static.os_name,
+                            "token": issued_token,
+                            "certSha256": cert_fingerprint,
+                        }
+                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+                    continue
+
+                # All telemetry and authenticated commands require a valid token + non-revoked device
                 ok, reason = pairing.authenticate(token, device_id, device_name)
                 if not ok:
                     resp = {"ok": False, "error": reason}
                     conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
                     continue
 
-                if cmd == "PING":
-                    resp = {
-                        "ok": True,
-                        "cmd": "PING",
-                        "hostname": collector.static.hostname,
-                        "version": APP_VERSION,
-                    }
-                elif cmd == "PAIR_VERIFY":
+                if cmd == "PAIR_VERIFY":
                     resp = {
                         "ok": True,
                         "cmd": "PAIR_VERIFY",
+                        "companionId": pairing.companion_id,
                         "hostname": collector.static.hostname,
                         "os": collector.static.os_name,
                         "version": APP_VERSION,
@@ -775,11 +1189,12 @@ def handle_client(
             pass
 
 
-def build_pairing_payload(port: int, token: str, cert_sha256: str) -> dict[str, Any]:
+def build_pairing_payload(port: int, token: str, cert_sha256: str, companion_id: str) -> dict[str, Any]:
     ips = _local_ipv4_addresses()
     return {
         "service": "NEXUS_PC_MONITOR",
         "version": APP_VERSION,
+        "companionId": companion_id,
         "hostname": socket.gethostname(),
         "host": ips[0] if ips else "127.0.0.1",
         "alternateHosts": ips,
@@ -793,6 +1208,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="NEXUS PC Monitor Windows Companion")
     parser.add_argument("--host", default="0.0.0.0", help="Bind address (default 0.0.0.0)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"TLS port (default {DEFAULT_PORT})")
+    parser.add_argument("--no-discovery", action="store_true", help="Disable mDNS/UDP local network discovery")
     parser.add_argument("--rotate-token", action="store_true", help="Rotate pairing token on startup")
     parser.add_argument("--revoke", metavar="DEVICE_ID", help="Revoke a paired device ID and exit")
     parser.add_argument("--list-devices", action="store_true", help="List paired devices and exit")
@@ -825,21 +1241,44 @@ def main() -> None:
     ssl_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ssl_ctx.load_cert_chain(certfile=str(cert_file), keyfile=str(key_file))
 
-    payload = build_pairing_payload(args.port, pairing.token, fingerprint)
+    payload = build_pairing_payload(args.port, pairing.token, fingerprint, pairing.companion_id)
     payload_json = json.dumps(payload, separators=(",", ":"))
 
+    mdns_adv: MdnsServiceAdvertiser | None = None
+    udp_adv: UdpDiscoveryResponder | None = None
+    if not args.no_discovery:
+        mdns_adv = MdnsServiceAdvertiser(
+            hostname=collector.static.hostname,
+            os_name=collector.static.os_name,
+            port=args.port,
+            companion_id=pairing.companion_id,
+            cert_sha256=fingerprint,
+        )
+        mdns_adv.start()
+        udp_adv = UdpDiscoveryResponder(
+            hostname=collector.static.hostname,
+            os_name=collector.static.os_name,
+            tls_port=args.port,
+            companion_id=pairing.companion_id,
+            cert_sha256=fingerprint,
+        )
+        udp_adv.start()
+
+    paired_count = sum(1 for d in pairing.list_devices() if not d.get("revoked"))
     print("============================================================")
-    print("  NEXUS PC Monitor Companion (TLS + Token Auth)")
+    print("  NEXUS PC Monitor Companion (TLS + Discovery + Auth)")
     print("============================================================")
-    print(f"  Hostname    : {payload['hostname']}")
-    print(f"  Listening   : {args.host}:{args.port}")
+    print(f"  Hostname    : {payload['hostname']} ({collector.static.os_name})")
+    print(f"  CompanionID : {pairing.companion_id}")
+    print(f"  Listening   : {args.host}:{args.port} (TLS 1.2+)")
+    print(f"  Discovery   : {'Disabled (--no-discovery)' if args.no_discovery else f'Active ({MDNS_SERVICE_TYPE} + UDP {DISCOVERY_UDP_PORT})'}")
     print(f"  Local IPs   : {', '.join(payload['alternateHosts'])}")
-    print(f"  Token       : {pairing.token}")
+    print(f"  Paired Devs : {paired_count} active")
     print(f"  TLS SHA-256 : {fingerprint}")
     print("------------------------------------------------------------")
-    print("  Pairing Payload (copy into NEXUS Android -> PC Monitor):")
+    print("  QR / Manual Pairing Payload:")
     print(f"  {payload_json}")
-    print("============================================================")
+    print("============================================================", flush=True)
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -860,13 +1299,17 @@ def main() -> None:
                 continue
             t = threading.Thread(
                 target=handle_client,
-                args=(tls_sock, addr, pairing, collector),
+                args=(tls_sock, addr, pairing, collector, fingerprint),
                 daemon=True,
             )
             t.start()
     except KeyboardInterrupt:
         print("\nShutting down NEXUS PC Monitor Companion...")
     finally:
+        if mdns_adv:
+            mdns_adv.stop()
+        if udp_adv:
+            udp_adv.stop()
         srv.close()
 
 

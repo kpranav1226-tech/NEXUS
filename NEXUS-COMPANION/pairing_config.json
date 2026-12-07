@@ -8,6 +8,14 @@
       "pairedAt": 1796654632,
       "lastSeenAt": 1796654666,
       "revoked": true
+    },
+    "pixel-test": {
+      "deviceId": "pixel-test",
+      "deviceName": "Pixel 8",
+      "pairedAt": 1796657358,
+      "lastSeenAt": 1796657358,
+      "revoked": false
     }
-  }
+  },
+  "companionId": "962a49ed-5dc2-4fdb-8e62-0924c5b4cd51"
 }

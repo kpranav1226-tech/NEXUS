@@ -150,6 +150,105 @@ class PcMonitorClient(
         }
     }
 
+    suspend fun initiatePairing(host: String, port: Int, expectedCertSha256: String = ""): Result<PairingChallenge> {
+        return kotlinx.coroutines.withContext(Dispatchers.IO) {
+            var s: SSLSocket? = null
+            try {
+                val probeProfile = PairedPcProfile(
+                    hostname = host,
+                    host = host,
+                    port = port,
+                    token = "",
+                    certSha256 = expectedCertSha256
+                )
+                val (sock, observedFp) = dialPinnedTls(probeProfile)
+                s = sock
+                val w = BufferedWriter(OutputStreamWriter(sock.outputStream, Charsets.UTF_8))
+                val r = BufferedReader(InputStreamReader(sock.inputStream, Charsets.UTF_8))
+                val req = JSONObject().apply {
+                    put("cmd", "PAIR_REQUEST")
+                    put("deviceId", deviceId)
+                    put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}")
+                }
+                w.write(req.toString())
+                w.newLine()
+                w.flush()
+                val line = r.readLine() ?: return@withContext Result.failure(Exception("No response from PC companion"))
+                val resp = JSONObject(line)
+                if (!resp.optBoolean("ok", false)) {
+                    return@withContext Result.failure(Exception(resp.optString("error", "PAIR_REQUEST_FAILED")))
+                }
+                Result.success(
+                    PairingChallenge(
+                        challengeId = resp.getString("challengeId"),
+                        companionId = resp.optString("companionId", ""),
+                        hostname = resp.optString("hostname", host),
+                        os = resp.optString("os", "Windows"),
+                        host = host,
+                        port = port,
+                        certSha256 = observedFp.ifBlank { expectedCertSha256 },
+                        expiresInSeconds = resp.optInt("expiresIn", 120)
+                    )
+                )
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                runCatching { s?.close() }
+            }
+        }
+    }
+
+    suspend fun completePairing(challenge: PairingChallenge, code: String): Result<PairedPcProfile> {
+        return kotlinx.coroutines.withContext(Dispatchers.IO) {
+            var s: SSLSocket? = null
+            try {
+                val probeProfile = PairedPcProfile(
+                    hostname = challenge.hostname,
+                    host = challenge.host,
+                    port = challenge.port,
+                    token = "",
+                    certSha256 = challenge.certSha256
+                )
+                val (sock, observedFp) = dialPinnedTls(probeProfile)
+                s = sock
+                val w = BufferedWriter(OutputStreamWriter(sock.outputStream, Charsets.UTF_8))
+                val r = BufferedReader(InputStreamReader(sock.inputStream, Charsets.UTF_8))
+                val req = JSONObject().apply {
+                    put("cmd", "PAIR_COMPLETE")
+                    put("challengeId", challenge.challengeId)
+                    put("code", code.trim())
+                    put("deviceId", deviceId)
+                    put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}")
+                }
+                w.write(req.toString())
+                w.newLine()
+                w.flush()
+                val line = r.readLine() ?: return@withContext Result.failure(Exception("No response from PC companion"))
+                val resp = JSONObject(line)
+                if (!resp.optBoolean("ok", false)) {
+                    return@withContext Result.failure(Exception(resp.optString("error", "INVALID_CODE")))
+                }
+                val token = resp.getString("token")
+                val finalFp = resp.optString("certSha256", observedFp).uppercase()
+                Result.success(
+                    PairedPcProfile(
+                        companionId = resp.optString("companionId", challenge.companionId),
+                        hostname = resp.optString("hostname", challenge.hostname),
+                        os = resp.optString("os", challenge.os),
+                        host = challenge.host,
+                        port = challenge.port,
+                        token = token,
+                        certSha256 = finalFp
+                    )
+                )
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                runCatching { s?.close() }
+            }
+        }
+    }
+
     private fun openTlsSession(profile: PairedPcProfile): Boolean {
         _uiState.value = _uiState.value.copy(
             connectionState = MonitorConnectionState.CONNECTING,

@@ -93,4 +93,29 @@ class PcMonitorStateTest {
         assertEquals(SensorAvailability.READ_ERROR, SensorAvailability.fromWire("READ_ERROR"))
         assertEquals(SensorAvailability.UNAVAILABLE, SensorAvailability.fromWire(null))
     }
+
+    @Test
+    fun `multiple discovered computers match trusted paired pcs by companionId even if ip changes`() {
+        val paired = listOf(
+            PairedPcProfile(
+                id = "p1",
+                companionId = "comp-alpha",
+                hostname = "ALPHA-PC",
+                host = "192.168.1.10",
+                port = 47725,
+                token = "tok1",
+                certSha256 = "AA"
+            )
+        )
+        val discovered = listOf(
+            DiscoveredPc("comp-alpha", "ALPHA-PC", "ALPHA-PC", "Windows 11", "192.168.1.44", 47725, "AA"),
+            DiscoveredPc("comp-beta", "BETA-PC", "BETA-PC", "Windows 10", "192.168.1.55", 47725, "BB")
+        )
+        val matched = discovered.filter { d ->
+            paired.any { p -> d.companionId == p.companionId || (p.host == d.host && p.port == d.port) }
+        }
+        assertEquals(1, matched.size)
+        assertEquals("ALPHA-PC", matched.first().hostname)
+        assertEquals("192.168.1.44", matched.first().host)
+    }
 }

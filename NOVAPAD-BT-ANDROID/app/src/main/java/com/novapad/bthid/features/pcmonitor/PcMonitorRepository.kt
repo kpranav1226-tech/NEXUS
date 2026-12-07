@@ -81,7 +81,11 @@ class PcMonitorRepository(private val context: Context) {
     suspend fun upsertPairedPc(profile: PairedPcProfile) {
         context.pcMonitorDataStore.edit { prefs ->
             val current = decodePairedPcs(prefs[Keys.PAIRED_PCS_JSON]).toMutableList()
-            val idx = current.indexOfFirst { it.id == profile.id || (it.host == profile.host && it.port == profile.port) }
+            val idx = current.indexOfFirst {
+                it.id == profile.id ||
+                    (profile.companionId.isNotBlank() && it.companionId == profile.companionId) ||
+                    (it.host == profile.host && it.port == profile.port)
+            }
             val saved = if (idx >= 0) {
                 profile.copy(id = current[idx].id).also { current[idx] = it }
             } else {
@@ -112,7 +116,9 @@ class PcMonitorRepository(private val context: Context) {
             arr.put(
                 JSONObject().apply {
                     put("id", pc.id)
+                    put("companionId", pc.companionId)
                     put("hostname", pc.hostname)
+                    put("os", pc.os)
                     put("host", pc.host)
                     put("port", pc.port)
                     put("token", pc.token)
@@ -136,7 +142,9 @@ class PcMonitorRepository(private val context: Context) {
                         add(
                             PairedPcProfile(
                                 id = o.optString("id", ""),
+                                companionId = o.optString("companionId", ""),
                                 hostname = o.optString("hostname", host),
+                                os = o.optString("os", "Windows"),
                                 host = host,
                                 port = o.optInt("port", 47725),
                                 token = token,
