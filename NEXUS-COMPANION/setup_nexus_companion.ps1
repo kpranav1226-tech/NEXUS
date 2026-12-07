@@ -1,20 +1,27 @@
 param(
     [switch]$Silent,
-    [switch]$EnableAutoStart
+    [switch]$EnableAutoStart,
+    [switch]$SkipFirewall
 )
 
 $ErrorActionPreference = "Stop"
 $CompanionDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-# Self-elevate to Administrator if needed for Windows Firewall rules
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Host "Requesting Administrator privileges to configure Windows Firewall..." -ForegroundColor Yellow
-    $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$($MyInvocation.MyCommand.Path)`""
-    if ($Silent) { $argList += " -Silent" }
-    if ($EnableAutoStart) { $argList += " -EnableAutoStart" }
-    Start-Process powershell -Verb RunAs -ArgumentList $argList -Wait
-    exit 0
+$isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+if (-not $isAdmin -and -not $SkipFirewall) {
+    try {
+        Write-Host "Requesting Administrator privileges to configure Windows Firewall..." -ForegroundColor Yellow
+        $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$($MyInvocation.MyCommand.Path)`""
+        if ($Silent) { $argList += " -Silent" }
+        if ($EnableAutoStart) { $argList += " -EnableAutoStart" }
+        Start-Process powershell -Verb RunAs -ArgumentList $argList -Wait
+        exit 0
+    } catch {
+        Write-Host "UAC elevation unavailable in this session; installing shortcuts and skipping firewall rules." -ForegroundColor Yellow
+        $SkipFirewall = $true
+    }
 }
 
 Write-Host "============================================================" -ForegroundColor Green
@@ -39,25 +46,29 @@ if ($LASTEXITCODE -ne 0) {
     python -m pip install --upgrade psutil cryptography
 }
 
-# 3. Configure Windows Defender Firewall Inbound Rules
-$rules = @(
-    @{ Name = "NEXUS Companion TLS Telemetry (TCP 47725)"; Protocol = "TCP"; Port = 47725 },
-    @{ Name = "NEXUS Companion Discovery (UDP 47724)";     Protocol = "UDP"; Port = 47724 },
-    @{ Name = "NEXUS Companion mDNS (UDP 5353)";           Protocol = "UDP"; Port = 5353  },
-    @{ Name = "NEXUS Air Mouse Recenter (TCP 51724)";      Protocol = "TCP"; Port = 51724 }
-)
+# 3. Configure Windows Defender Firewall Inbound Rules (requires Admin)
+if (-not $SkipFirewall -and $isAdmin) {
+    $rules = @(
+        @{ Name = "NEXUS Companion TLS Telemetry (TCP 47725)"; Protocol = "TCP"; Port = 47725 },
+        @{ Name = "NEXUS Companion Discovery (UDP 47724)";     Protocol = "UDP"; Port = 47724 },
+        @{ Name = "NEXUS Companion mDNS (UDP 5353)";           Protocol = "UDP"; Port = 5353  },
+        @{ Name = "NEXUS Air Mouse Recenter (TCP 51724)";      Protocol = "TCP"; Port = 51724 }
+    )
 
-foreach ($r in $rules) {
-    Get-NetFirewallRule -DisplayName $r.Name -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-    New-NetFirewallRule `
-        -DisplayName $r.Name `
-        -Direction Inbound `
-        -Action Allow `
-        -Protocol $r.Protocol `
-        -LocalPort $r.Port `
-        -Profile Private,Public `
-        -Enabled True | Out-Null
-    Write-Host "Firewall rule added: $($r.Name)" -ForegroundColor Cyan
+    foreach ($r in $rules) {
+        Get-NetFirewallRule -DisplayName $r.Name -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+        New-NetFirewallRule `
+            -DisplayName $r.Name `
+            -Direction Inbound `
+            -Action Allow `
+            -Protocol $r.Protocol `
+            -LocalPort $r.Port `
+            -Profile Private,Public `
+            -Enabled True | Out-Null
+        Write-Host "Firewall rule added: $($r.Name)" -ForegroundColor Cyan
+    }
+} else {
+    Write-Host "Skipped Windows Firewall rules (run Install_NEXUS_Companion.bat as Administrator to add them)." -ForegroundColor Yellow
 }
 
 # 4. Create Desktop and Start Menu shortcuts
