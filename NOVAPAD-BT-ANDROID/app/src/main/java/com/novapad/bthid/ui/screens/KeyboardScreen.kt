@@ -13,12 +13,14 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.outlined.ClearAll
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.Icon
@@ -33,13 +35,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.novapad.bthid.audio.MechanicalSoundPlayer
 import com.novapad.bthid.bluetooth.BluetoothHidController
 import com.novapad.bthid.bluetooth.HidKeycodes
+import com.novapad.bthid.core.input.LiveTypingPreviewState
 import com.novapad.bthid.features.protools.MacroEngine
 import com.novapad.bthid.features.protools.ProToolsRepository
 import com.novapad.bthid.model.NexusSettings
@@ -82,13 +89,37 @@ fun KeyboardScreen(
     var fnActive by remember { mutableStateOf(false) }
     var capsActive by remember { mutableStateOf(false) }
     var shiftHeld by remember { mutableStateOf(false) }
+    var ctrlHeld by remember { mutableStateOf(false) }
+    var altHeld by remember { mutableStateOf(false) }
+    var winHeld by remember { mutableStateOf(false) }
+
+    val previewState = remember { LiveTypingPreviewState() }
+    var previewRevision by remember { mutableIntStateOf(0) }
 
     val shiftVisual = shiftHeld || capsActive
+
+    fun handleKey(code: Byte, pressed: Boolean) {
+        hidController.setKey(code, pressed)
+        if (pressed) {
+            previewState.applyHidKeyDown(
+                keyCode = code,
+                shiftHeld = shiftHeld,
+                capsActive = capsActive,
+                ctrlHeld = ctrlHeld,
+                altHeld = altHeld,
+                winHeld = winHeld
+            )
+            previewRevision++
+        }
+    }
 
     // Safety: release any held keys on mode switch or when leaving keyboard screen
     DisposableEffect(activeTab) {
         onDispose {
             shiftHeld = false
+            ctrlHeld = false
+            altHeld = false
+            winHeld = false
             hidController.releaseAllKeys()
         }
     }
@@ -151,6 +182,8 @@ fun KeyboardScreen(
                     onClick = {
                         val txt = clipboard.getText()?.text
                         if (!txt.isNullOrEmpty()) {
+                            previewState.insertText(txt)
+                            previewRevision++
                             scope.launch { hidController.typeText(txt) }
                         }
                     },
@@ -165,13 +198,21 @@ fun KeyboardScreen(
                     Icon(Icons.Outlined.SelectAll, "Select All", tint = NexusTextSecondary, modifier = Modifier.size(17.dp))
                 }
                 IconButton(
-                    onClick = { hidController.sendKeyTap(HidKeycodes.KEY_Z, HidKeycodes.MOD_LEFT_CTRL) },
+                    onClick = {
+                        previewState.undo()
+                        previewRevision++
+                        hidController.sendKeyTap(HidKeycodes.KEY_Z, HidKeycodes.MOD_LEFT_CTRL)
+                    },
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Undo, "Undo", tint = NexusTextSecondary, modifier = Modifier.size(17.dp))
                 }
                 IconButton(
-                    onClick = { hidController.sendKeyTap(HidKeycodes.KEY_Y, HidKeycodes.MOD_LEFT_CTRL) },
+                    onClick = {
+                        previewState.redo()
+                        previewRevision++
+                        hidController.sendKeyTap(HidKeycodes.KEY_Y, HidKeycodes.MOD_LEFT_CTRL)
+                    },
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Redo, "Redo", tint = NexusTextSecondary, modifier = Modifier.size(17.dp))
@@ -195,11 +236,32 @@ fun KeyboardScreen(
             }
         }
 
+        // ── Persistent Live Typing Preview (Always visible above keyboard) ──
+        PersistentLiveTypingPreview(
+            previewState = previewState,
+            revision = previewRevision,
+            isLandscape = isLandscape,
+            onUndo = {
+                previewState.undo()
+                previewRevision++
+                hidController.sendKeyTap(HidKeycodes.KEY_Z, HidKeycodes.MOD_LEFT_CTRL)
+            },
+            onRedo = {
+                previewState.redo()
+                previewRevision++
+                hidController.sendKeyTap(HidKeycodes.KEY_Y, HidKeycodes.MOD_LEFT_CTRL)
+            },
+            onClear = {
+                previewState.clear()
+                previewRevision++
+            }
+        )
+
         // ── Active Keyboard Mode Body ─────────────────────────────────────
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             when (activeTab) {
                 KeyboardModeTab.STANDARD -> StandardQwertyBody(
-                    hidController = hidController,
+                    onKeyEvent = ::handleKey,
                     soundPlayer = soundPlayer,
                     hapticEnabled = settings.hapticEnabled,
                     fnActive = fnActive,
@@ -214,6 +276,18 @@ fun KeyboardScreen(
                     onShiftChanged = { pressed ->
                         shiftHeld = pressed
                         hidController.setModifier(HidKeycodes.MOD_LEFT_SHIFT, pressed)
+                    },
+                    onCtrlChanged = { pressed ->
+                        ctrlHeld = pressed
+                        hidController.setModifier(HidKeycodes.MOD_LEFT_CTRL, pressed)
+                    },
+                    onWinChanged = { pressed ->
+                        winHeld = pressed
+                        hidController.setModifier(HidKeycodes.MOD_LEFT_GUI, pressed)
+                    },
+                    onAltChanged = { pressed ->
+                        altHeld = pressed
+                        hidController.setModifier(HidKeycodes.MOD_LEFT_ALT, pressed)
                     }
                 )
                 KeyboardModeTab.GAMING -> GamingKeyboardBody(
@@ -225,12 +299,12 @@ fun KeyboardScreen(
                     onOpenLayoutStudio = onOpenLayoutStudio
                 )
                 KeyboardModeTab.FUNCTION -> FunctionKeyboardBody(
-                    hidController = hidController,
+                    onKeyEvent = ::handleKey,
                     soundPlayer = soundPlayer,
                     hapticEnabled = settings.hapticEnabled
                 )
                 KeyboardModeTab.NUMPAD -> NumpadBody(
-                    hidController = hidController,
+                    onKeyEvent = ::handleKey,
                     soundPlayer = soundPlayer,
                     hapticEnabled = settings.hapticEnabled
                 )
@@ -248,8 +322,135 @@ fun KeyboardScreen(
 }
 
 @Composable
+private fun PersistentLiveTypingPreview(
+    previewState: LiveTypingPreviewState,
+    revision: Int,
+    isLandscape: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onClear: () -> Unit
+) {
+    val text = remember(revision) { previewState.text }
+    val cursor = remember(revision) { previewState.cursorIndex.coerceIn(0, text.length) }
+    val scrollState = rememberScrollState()
+
+    LaunchedEffect(revision) {
+        scrollState.animateScrollTo(scrollState.maxValue)
+    }
+
+    val annotated = remember(text, cursor) {
+        buildAnnotatedString {
+            if (text.isEmpty()) {
+                withStyle(SpanStyle(color = NexusPrimary, fontWeight = FontWeight.Bold)) { append("|") }
+                withStyle(SpanStyle(color = NexusTextSecondary.copy(alpha = 0.65f))) {
+                    append(" Live typing preview — keys appear here as you type")
+                }
+            } else {
+                append(text.substring(0, cursor))
+                withStyle(SpanStyle(color = NexusPrimary, fontWeight = FontWeight.Bold)) { append("|") }
+                if (cursor < text.length) {
+                    append(text.substring(cursor))
+                }
+            }
+        }
+    }
+
+    if (isLandscape) {
+        // Compact landscape preview strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 34.dp, max = 46.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(NexusSurface)
+                .border(1.dp, NexusBorder, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+            ) {
+                Text(
+                    text = annotated,
+                    color = NexusTextPrimary,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            Text(
+                text = "${text.length}c",
+                color = NexusTextSecondary,
+                fontSize = 10.sp
+            )
+            IconButton(onClick = onUndo, enabled = previewState.canUndo, modifier = Modifier.size(26.dp)) {
+                Icon(Icons.AutoMirrored.Filled.Undo, "Undo Preview", tint = if (previewState.canUndo) NexusPrimary else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(15.dp))
+            }
+            IconButton(onClick = onRedo, enabled = previewState.canRedo, modifier = Modifier.size(26.dp)) {
+                Icon(Icons.AutoMirrored.Filled.Redo, "Redo Preview", tint = if (previewState.canRedo) NexusPrimary else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(15.dp))
+            }
+            IconButton(onClick = onClear, enabled = text.isNotEmpty(), modifier = Modifier.size(26.dp)) {
+                Icon(Icons.Outlined.ClearAll, "Clear Preview", tint = if (text.isNotEmpty()) NexusWarning else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(15.dp))
+            }
+        }
+    } else {
+        // Expandable portrait multiline preview
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(NexusSurface)
+                .border(1.dp, NexusBorder, RoundedCornerShape(12.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "LIVE PREVIEW · LOCAL (${text.length} chars · pos $cursor)",
+                    color = NexusPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onUndo, enabled = previewState.canUndo, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.Undo, "Undo Preview", tint = if (previewState.canUndo) NexusPrimary else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(15.dp))
+                    }
+                    IconButton(onClick = onRedo, enabled = previewState.canRedo, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.Redo, "Redo Preview", tint = if (previewState.canRedo) NexusPrimary else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(15.dp))
+                    }
+                    IconButton(onClick = onClear, enabled = text.isNotEmpty(), modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Outlined.ClearAll, "Clear Preview", tint = if (text.isNotEmpty()) NexusWarning else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(15.dp))
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 34.dp, max = 82.dp)
+                    .verticalScroll(scrollState)
+            ) {
+                Text(
+                    text = annotated,
+                    color = NexusTextPrimary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun StandardQwertyBody(
-    hidController: BluetoothHidController,
+    onKeyEvent: (Byte, Boolean) -> Unit,
     soundPlayer: MechanicalSoundPlayer,
     hapticEnabled: Boolean,
     fnActive: Boolean,
@@ -258,7 +459,10 @@ private fun StandardQwertyBody(
     onToggleCaps: () -> Unit,
     shiftHeld: Boolean,
     shiftVisual: Boolean,
-    onShiftChanged: (Boolean) -> Unit
+    onShiftChanged: (Boolean) -> Unit,
+    onCtrlChanged: (Boolean) -> Unit,
+    onWinChanged: (Boolean) -> Unit,
+    onAltChanged: (Boolean) -> Unit
 ) {
     val row1Normal = remember {
         listOf(
@@ -356,7 +560,7 @@ private fun StandardQwertyBody(
             keys.forEach { k ->
                 val text = if (!fnActive && shiftHeld && k.shiftLabel != null) k.shiftLabel else k.label
                 NexusMechKey(text, k.accent, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight(), k.isWideThock) {
-                    hidController.setKey(k.code, it)
+                    onKeyEvent(k.code, it)
                 }
             }
         }
@@ -366,7 +570,7 @@ private fun StandardQwertyBody(
             row2.forEach { k ->
                 val text = if (shiftVisual && k.shiftLabel != null) k.shiftLabel else k.label
                 NexusMechKey(text, k.accent, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight()) {
-                    hidController.setKey(k.code, it)
+                    onKeyEvent(k.code, it)
                 }
             }
         }
@@ -377,7 +581,7 @@ private fun StandardQwertyBody(
             row3.forEach { k ->
                 val text = if (shiftVisual && k.shiftLabel != null) k.shiftLabel else k.label
                 NexusMechKey(text, k.accent, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight(), k.isWideThock) {
-                    hidController.setKey(k.code, it)
+                    onKeyEvent(k.code, it)
                 }
             }
         }
@@ -388,38 +592,32 @@ private fun StandardQwertyBody(
             row4.forEach { k ->
                 val text = if (shiftVisual && k.shiftLabel != null) k.shiftLabel else k.label
                 NexusMechKey(text, k.accent, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight()) {
-                    hidController.setKey(k.code, it)
+                    onKeyEvent(k.code, it)
                 }
             }
             NexusMechKey("▲", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
-                hidController.setKey(HidKeycodes.KEY_UP, it)
+                onKeyEvent(HidKeycodes.KEY_UP, it)
             }
             NexusMechKey("Shift", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.2f).fillMaxHeight(), onStateChange = onShiftChanged)
         }
 
         // Row 5
         Row(modifier = Modifier.fillMaxWidth().weight(1.05f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            NexusMechKey("Ctrl", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.2f).fillMaxHeight()) {
-                hidController.setModifier(HidKeycodes.MOD_LEFT_CTRL, it)
-            }
-            NexusMechKey("Win", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.1f).fillMaxHeight()) {
-                hidController.setModifier(HidKeycodes.MOD_LEFT_GUI, it)
-            }
-            NexusMechKey("Alt", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.1f).fillMaxHeight()) {
-                hidController.setModifier(HidKeycodes.MOD_LEFT_ALT, it)
-            }
+            NexusMechKey("Ctrl", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.2f).fillMaxHeight(), onStateChange = onCtrlChanged)
+            NexusMechKey("Win", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.1f).fillMaxHeight(), onStateChange = onWinChanged)
+            NexusMechKey("Alt", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.1f).fillMaxHeight(), onStateChange = onAltChanged)
             NexusMechKey("Space", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(4.6f).fillMaxHeight(), isWideThock = true) {
-                hidController.setKey(HidKeycodes.KEY_SPACE, it)
+                onKeyEvent(HidKeycodes.KEY_SPACE, it)
             }
             NexusToggleKey("Fn", fnActive, NexusWarning, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight(), onToggleFn)
             NexusMechKey("◀", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
-                hidController.setKey(HidKeycodes.KEY_LEFT, it)
+                onKeyEvent(HidKeycodes.KEY_LEFT, it)
             }
             NexusMechKey("▼", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
-                hidController.setKey(HidKeycodes.KEY_DOWN, it)
+                onKeyEvent(HidKeycodes.KEY_DOWN, it)
             }
             NexusMechKey("▶", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
-                hidController.setKey(HidKeycodes.KEY_RIGHT, it)
+                onKeyEvent(HidKeycodes.KEY_RIGHT, it)
             }
         }
     }
@@ -427,7 +625,7 @@ private fun StandardQwertyBody(
 
 @Composable
 private fun FunctionKeyboardBody(
-    hidController: BluetoothHidController,
+    onKeyEvent: (Byte, Boolean) -> Unit,
     soundPlayer: MechanicalSoundPlayer,
     hapticEnabled: Boolean
 ) {
@@ -473,7 +671,7 @@ private fun FunctionKeyboardBody(
             Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { k ->
                     NexusMechKey(k.label, k.accent, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
-                        hidController.setKey(k.code, it)
+                        onKeyEvent(k.code, it)
                     }
                 }
             }
@@ -483,7 +681,7 @@ private fun FunctionKeyboardBody(
 
 @Composable
 private fun NumpadBody(
-    hidController: BluetoothHidController,
+    onKeyEvent: (Byte, Boolean) -> Unit,
     soundPlayer: MechanicalSoundPlayer,
     hapticEnabled: Boolean
 ) {
@@ -526,7 +724,7 @@ private fun NumpadBody(
             Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 row.forEach { k ->
                     NexusMechKey(k.label, k.accent, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight(), k.isWideThock) {
-                        hidController.setKey(k.code, it)
+                        onKeyEvent(k.code, it)
                     }
                 }
             }
