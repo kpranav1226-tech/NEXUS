@@ -30,6 +30,8 @@ import com.novapad.bthid.features.airmouse.ui.AirMouseCalibrationScreen
 import com.novapad.bthid.features.airmouse.ui.AirMouseDiagnosticsScreen
 import com.novapad.bthid.features.airmouse.ui.AirMouseScreen
 import com.novapad.bthid.features.airmouse.ui.AirMouseSettingsScreen
+import com.novapad.bthid.features.mouse.gestures.GestureSettingsRepository
+import com.novapad.bthid.features.mouse.gestures.TouchpadGestureSettingsScreen
 import com.novapad.bthid.features.navigation.AdaptiveNavigationContainer
 import com.novapad.bthid.features.navigation.NavPanelId
 import com.novapad.bthid.features.navigation.NavigationLayoutCustomizerScreen
@@ -62,7 +64,8 @@ enum class NexusRoute {
     AIR_MOUSE_SETTINGS,
     AIR_MOUSE_CALIBRATION,
     AIR_MOUSE_DIAGNOSTICS,
-    NAVIGATION_LAYOUT
+    NAVIGATION_LAYOUT,
+    TOUCHPAD_GESTURES
 }
 
 @Composable
@@ -81,6 +84,7 @@ fun NexusRoot(
     val macroEngine = remember { MacroEngine(hidController) }
     val airMouseRepo = remember { AirMouseSettingsRepository(context.applicationContext) }
     val airMouseEngine = remember { AirMouseEngine(context.applicationContext, hidController, airMouseRepo) }
+    val gestureRepo = remember { GestureSettingsRepository(context.applicationContext) }
     val navLayoutRepo = remember { NavigationLayoutRepository(context.applicationContext) }
     val navLayoutSettings by navLayoutRepo.settings.collectAsState()
 
@@ -174,6 +178,7 @@ fun NexusRoot(
                     proToolsRepo = proToolsRepo,
                     macroEngine = macroEngine,
                     airMouseEngine = airMouseEngine,
+                    gestureRepo = gestureRepo,
                     navLayoutRepo = navLayoutRepo,
                     navLayoutSettings = navLayoutSettings,
                     hasPermissions = hasPermissions,
@@ -201,6 +206,7 @@ private fun NexusScreenContent(
     proToolsRepo: ProToolsRepository,
     macroEngine: MacroEngine,
     airMouseEngine: AirMouseEngine,
+    gestureRepo: GestureSettingsRepository,
     navLayoutRepo: NavigationLayoutRepository,
     navLayoutSettings: NavigationLayoutSettings,
     hasPermissions: Boolean,
@@ -266,8 +272,10 @@ private fun NexusScreenContent(
         NexusRoute.MOUSE -> MouseScreen(
             hidController = hidController,
             settings = settings,
+            gestureRepo = gestureRepo,
             onBack = { onNavigate(NexusRoute.HOME) },
-            onOpenMouseSettings = { onNavigate(NexusRoute.MOUSE_SETTINGS) }
+            onOpenMouseSettings = { onNavigate(NexusRoute.MOUSE_SETTINGS) },
+            onOpenGestureSettings = { onNavigate(NexusRoute.TOUCHPAD_GESTURES) }
         )
         NexusRoute.KEYBOARD -> KeyboardScreen(
             hidController = hidController,
@@ -296,6 +304,13 @@ private fun NexusScreenContent(
             SettingsToggleCard("Natural Scrolling", settings.naturalScrolling) { settings.naturalScrolling = it; settings.save() }
             SettingsToggleCard("Left-Handed Mode", settings.leftHandedMouse) { settings.leftHandedMouse = it; settings.save() }
             androidx.compose.material3.OutlinedButton(
+                onClick = { onNavigate(NexusRoute.TOUCHPAD_GESTURES) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Gesture Controls & OS Profiles", color = NexusPrimary, fontWeight = FontWeight.Bold)
+            }
+            androidx.compose.material3.OutlinedButton(
                 onClick = { settings.resetMouseDefaults() },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
@@ -311,6 +326,12 @@ private fun NexusScreenContent(
             }
             SettingsToggleCard("Haptic Key Feedback", settings.hapticEnabled) {
                 settings.hapticEnabled = it; settings.save()
+            }
+            SettingsToggleCard("Spacebar Cursor Mode (Long-Press)", settings.spacebarCursorEnabled) {
+                settings.spacebarCursorEnabled = it; settings.save()
+            }
+            SettingsToggleCard("Compose & Send Mode", settings.composeAndSendMode) {
+                settings.composeAndSendMode = it; settings.save()
             }
         }
         NexusRoute.GAMEPAD_SETTINGS -> SubSettingsScreen("PS5 Controller Settings", onBack = { onNavigate(NexusRoute.SETTINGS) }) {
@@ -406,6 +427,11 @@ private fun NexusScreenContent(
         NexusRoute.NAVIGATION_LAYOUT -> NavigationLayoutCustomizerScreen(
             repo = navLayoutRepo,
             onBack = { onNavigate(NexusRoute.SETTINGS) }
+        )
+        NexusRoute.TOUCHPAD_GESTURES -> TouchpadGestureSettingsScreen(
+            repo = gestureRepo,
+            hidController = hidController,
+            onBack = { onNavigate(NexusRoute.MOUSE) }
         )
     }
 }

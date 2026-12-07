@@ -8,19 +8,26 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.outlined.ClearAll
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.Icon
@@ -31,26 +38,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalTextInputService
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.novapad.bthid.audio.MechanicalSoundPlayer
 import com.novapad.bthid.bluetooth.BluetoothHidController
 import com.novapad.bthid.bluetooth.HidKeycodes
-import com.novapad.bthid.core.input.LiveTypingPreviewState
+import com.novapad.bthid.features.keyboard.editing.KeyboardTextBuffer
+import com.novapad.bthid.features.keyboard.editing.SpacebarCursorController
 import com.novapad.bthid.features.protools.MacroEngine
 import com.novapad.bthid.features.protools.ProToolsRepository
 import com.novapad.bthid.model.NexusSettings
 import com.novapad.bthid.ui.theme.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class KeyboardModeTab(val label: String) {
@@ -93,15 +104,22 @@ fun KeyboardScreen(
     var altHeld by remember { mutableStateOf(false) }
     var winHeld by remember { mutableStateOf(false) }
 
-    val previewState = remember { LiveTypingPreviewState() }
-    var previewRevision by remember { mutableIntStateOf(0) }
+    val textBuffer = remember { KeyboardTextBuffer() }
+    var textFieldValue by remember { mutableStateOf(textBuffer.value) }
+    var composeMode by remember { mutableStateOf(settings.composeAndSendMode) }
 
     val shiftVisual = shiftHeld || capsActive
 
+    fun syncBuffer() {
+        textFieldValue = textBuffer.value
+    }
+
     fun handleKey(code: Byte, pressed: Boolean) {
-        hidController.setKey(code, pressed)
+        if (!composeMode) {
+            hidController.setKey(code, pressed)
+        }
         if (pressed) {
-            previewState.applyHidKeyDown(
+            textBuffer.applyHidKeyDown(
                 keyCode = code,
                 shiftHeld = shiftHeld,
                 capsActive = capsActive,
@@ -109,8 +127,21 @@ fun KeyboardScreen(
                 altHeld = altHeld,
                 winHeld = winHeld
             )
-            previewRevision++
+            syncBuffer()
         }
+    }
+
+    fun handleSpacebarCursorStep(steps: Int) {
+        if (steps == 0) return
+        val dir = if (steps < 0) -1 else 1
+        val count = kotlin.math.abs(steps)
+        repeat(count) {
+            textBuffer.moveCursorHorizontal(dir, extendSelection = false)
+            if (!composeMode) {
+                hidController.sendKeyTap(if (dir < 0) HidKeycodes.KEY_LEFT else HidKeycodes.KEY_RIGHT)
+            }
+        }
+        syncBuffer()
     }
 
     // Safety: release any held keys on mode switch or when leaving keyboard screen
@@ -176,46 +207,75 @@ fun KeyboardScreen(
                 }
             }
 
-            // Toolbar icons: Paste, Select All, Undo, Redo, Mech SFX
+            // Toolbar icons: Compose/Live pill, Paste, Select All, Undo, Redo, Mech SFX
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (composeMode) NexusWarning.copy(alpha = 0.22f) else NexusPrimary.copy(alpha = 0.16f))
+                        .border(1.dp, if (composeMode) NexusWarning else NexusPrimary, RoundedCornerShape(7.dp))
+                        .clickable {
+                            composeMode = !composeMode
+                            settings.composeAndSendMode = composeMode
+                            settings.save()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = if (composeMode) "Compose" else "Live",
+                        color = if (composeMode) NexusWarning else NexusPrimary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 IconButton(
                     onClick = {
                         val txt = clipboard.getText()?.text
                         if (!txt.isNullOrEmpty()) {
-                            previewState.insertText(txt)
-                            previewRevision++
-                            scope.launch { hidController.typeText(txt) }
+                            textBuffer.insertText(txt)
+                            syncBuffer()
+                            if (!composeMode) {
+                                scope.launch { hidController.typeText(txt) }
+                            }
                         }
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
-                    Icon(Icons.Outlined.ContentPaste, "Paste", tint = NexusTextSecondary, modifier = Modifier.size(17.dp))
-                }
-                IconButton(
-                    onClick = { hidController.sendKeyTap(HidKeycodes.KEY_A, HidKeycodes.MOD_LEFT_CTRL) },
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(Icons.Outlined.SelectAll, "Select All", tint = NexusTextSecondary, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Outlined.ContentPaste, "Paste", tint = NexusTextSecondary, modifier = Modifier.size(16.dp))
                 }
                 IconButton(
                     onClick = {
-                        previewState.undo()
-                        previewRevision++
-                        hidController.sendKeyTap(HidKeycodes.KEY_Z, HidKeycodes.MOD_LEFT_CTRL)
+                        textBuffer.selectAll()
+                        syncBuffer()
+                        if (!composeMode) {
+                            hidController.sendKeyTap(HidKeycodes.KEY_A, HidKeycodes.MOD_LEFT_CTRL)
+                        }
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Undo, "Undo", tint = NexusTextSecondary, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Outlined.SelectAll, "Select All", tint = NexusTextSecondary, modifier = Modifier.size(16.dp))
                 }
                 IconButton(
                     onClick = {
-                        previewState.redo()
-                        previewRevision++
-                        hidController.sendKeyTap(HidKeycodes.KEY_Y, HidKeycodes.MOD_LEFT_CTRL)
+                        if (textBuffer.undo()) syncBuffer()
+                        if (!composeMode) {
+                            hidController.sendKeyTap(HidKeycodes.KEY_Z, HidKeycodes.MOD_LEFT_CTRL)
+                        }
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Redo, "Redo", tint = NexusTextSecondary, modifier = Modifier.size(17.dp))
+                    Icon(Icons.AutoMirrored.Filled.Undo, "Undo", tint = NexusTextSecondary, modifier = Modifier.size(16.dp))
+                }
+                IconButton(
+                    onClick = {
+                        if (textBuffer.redo()) syncBuffer()
+                        if (!composeMode) {
+                            hidController.sendKeyTap(HidKeycodes.KEY_Y, HidKeycodes.MOD_LEFT_CTRL)
+                        }
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Redo, "Redo", tint = NexusTextSecondary, modifier = Modifier.size(16.dp))
                 }
                 IconButton(
                     onClick = {
@@ -236,24 +296,61 @@ fun KeyboardScreen(
             }
         }
 
-        // ── Persistent Live Typing Preview (Always visible above keyboard) ──
-        PersistentLiveTypingPreview(
-            previewState = previewState,
-            revision = previewRevision,
+        // ── Persistent Interactive Smart Text Preview (Always visible above keyboard) ──
+        InteractiveSmartTextPreview(
+            value = textFieldValue,
+            canUndo = textBuffer.canUndo,
+            canRedo = textBuffer.canRedo,
+            composeMode = composeMode,
             isLandscape = isLandscape,
+            onValueChange = { nextVal ->
+                textBuffer.onValueChange(nextVal)
+                syncBuffer()
+            },
+            onCut = {
+                val cut = textBuffer.cutSelection()
+                if (cut.isNotEmpty()) {
+                    clipboard.setText(AnnotatedString(cut))
+                    syncBuffer()
+                    if (!composeMode) hidController.sendKeyTap(HidKeycodes.KEY_X, HidKeycodes.MOD_LEFT_CTRL)
+                }
+            },
+            onCopy = {
+                val sel = textBuffer.selectedText()
+                if (sel.isNotEmpty()) {
+                    clipboard.setText(AnnotatedString(sel))
+                }
+            },
+            onPaste = {
+                val txt = clipboard.getText()?.text
+                if (!txt.isNullOrEmpty()) {
+                    textBuffer.insertText(txt)
+                    syncBuffer()
+                    if (!composeMode) scope.launch { hidController.typeText(txt) }
+                }
+            },
+            onSelectAll = {
+                textBuffer.selectAll()
+                syncBuffer()
+                if (!composeMode) hidController.sendKeyTap(HidKeycodes.KEY_A, HidKeycodes.MOD_LEFT_CTRL)
+            },
             onUndo = {
-                previewState.undo()
-                previewRevision++
-                hidController.sendKeyTap(HidKeycodes.KEY_Z, HidKeycodes.MOD_LEFT_CTRL)
+                if (textBuffer.undo()) syncBuffer()
+                if (!composeMode) hidController.sendKeyTap(HidKeycodes.KEY_Z, HidKeycodes.MOD_LEFT_CTRL)
             },
             onRedo = {
-                previewState.redo()
-                previewRevision++
-                hidController.sendKeyTap(HidKeycodes.KEY_Y, HidKeycodes.MOD_LEFT_CTRL)
+                if (textBuffer.redo()) syncBuffer()
+                if (!composeMode) hidController.sendKeyTap(HidKeycodes.KEY_Y, HidKeycodes.MOD_LEFT_CTRL)
             },
             onClear = {
-                previewState.clear()
-                previewRevision++
+                textBuffer.clear()
+                syncBuffer()
+            },
+            onSendComposed = {
+                val payload = textBuffer.value.text
+                if (payload.isNotEmpty()) {
+                    scope.launch { hidController.typeText(payload) }
+                }
             }
         )
 
@@ -264,6 +361,8 @@ fun KeyboardScreen(
                     onKeyEvent = ::handleKey,
                     soundPlayer = soundPlayer,
                     hapticEnabled = settings.hapticEnabled,
+                    spacebarCursorEnabled = settings.spacebarCursorEnabled,
+                    onSpacebarCursorStep = ::handleSpacebarCursorStep,
                     fnActive = fnActive,
                     onToggleFn = { fnActive = !fnActive },
                     capsActive = capsActive,
@@ -321,127 +420,127 @@ fun KeyboardScreen(
     }
 }
 
+@Suppress("DEPRECATION")
 @Composable
-private fun PersistentLiveTypingPreview(
-    previewState: LiveTypingPreviewState,
-    revision: Int,
+private fun InteractiveSmartTextPreview(
+    value: TextFieldValue,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    composeMode: Boolean,
     isLandscape: Boolean,
+    onValueChange: (TextFieldValue) -> Unit,
+    onCut: () -> Unit,
+    onCopy: () -> Unit,
+    onPaste: () -> Unit,
+    onSelectAll: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    onSendComposed: () -> Unit
 ) {
-    val text = remember(revision) { previewState.text }
-    val cursor = remember(revision) { previewState.cursorIndex.coerceIn(0, text.length) }
+    val hasSelection = !value.selection.collapsed
     val scrollState = rememberScrollState()
-
-    LaunchedEffect(revision) {
-        scrollState.animateScrollTo(scrollState.maxValue)
+    val customSelectionColors = remember {
+        TextSelectionColors(
+            handleColor = NexusPrimary,
+            backgroundColor = NexusPrimary.copy(alpha = 0.28f)
+        )
     }
 
-    val annotated = remember(text, cursor) {
-        buildAnnotatedString {
-            if (text.isEmpty()) {
-                withStyle(SpanStyle(color = NexusPrimary, fontWeight = FontWeight.Bold)) { append("|") }
-                withStyle(SpanStyle(color = NexusTextSecondary.copy(alpha = 0.65f))) {
-                    append(" Live typing preview — keys appear here as you type")
-                }
-            } else {
-                append(text.substring(0, cursor))
-                withStyle(SpanStyle(color = NexusPrimary, fontWeight = FontWeight.Bold)) { append("|") }
-                if (cursor < text.length) {
-                    append(text.substring(cursor))
-                }
-            }
-        }
-    }
-
-    if (isLandscape) {
-        // Compact landscape preview strip
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(NexusSurface)
+            .border(1.dp, if (hasSelection) NexusPrimary.copy(alpha = 0.7f) else NexusBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        // Contextual Editing Toolbar + Status
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 34.dp, max = 46.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(NexusSurface)
-                .border(1.dp, NexusBorder, RoundedCornerShape(10.dp))
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(scrollState)
-            ) {
-                Text(
-                    text = annotated,
-                    color = NexusTextPrimary,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
             Text(
-                text = "${text.length}c",
-                color = NexusTextSecondary,
-                fontSize = 10.sp
+                text = if (hasSelection) {
+                    "SELECTED ${value.selection.length} CHARS"
+                } else {
+                    "${if (composeMode) "COMPOSE" else "LIVE"} · ${value.text.length}c · pos ${value.selection.start}"
+                },
+                color = if (hasSelection) NexusPrimary else NexusTextSecondary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-            IconButton(onClick = onUndo, enabled = previewState.canUndo, modifier = Modifier.size(26.dp)) {
-                Icon(Icons.AutoMirrored.Filled.Undo, "Undo Preview", tint = if (previewState.canUndo) NexusPrimary else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(15.dp))
-            }
-            IconButton(onClick = onRedo, enabled = previewState.canRedo, modifier = Modifier.size(26.dp)) {
-                Icon(Icons.AutoMirrored.Filled.Redo, "Redo Preview", tint = if (previewState.canRedo) NexusPrimary else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(15.dp))
-            }
-            IconButton(onClick = onClear, enabled = text.isNotEmpty(), modifier = Modifier.size(26.dp)) {
-                Icon(Icons.Outlined.ClearAll, "Clear Preview", tint = if (text.isNotEmpty()) NexusWarning else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(15.dp))
-            }
-        }
-    } else {
-        // Expandable portrait multiline preview
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(NexusSurface)
-                .border(1.dp, NexusBorder, RoundedCornerShape(12.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "LIVE PREVIEW · LOCAL (${text.length} chars · pos $cursor)",
-                    color = NexusPrimary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onUndo, enabled = previewState.canUndo, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, "Undo Preview", tint = if (previewState.canUndo) NexusPrimary else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(15.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (hasSelection) {
+                    IconButton(onClick = onCut, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Outlined.ContentCut, "Cut", tint = NexusPrimary, modifier = Modifier.size(14.dp))
                     }
-                    IconButton(onClick = onRedo, enabled = previewState.canRedo, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.Redo, "Redo Preview", tint = if (previewState.canRedo) NexusPrimary else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(15.dp))
+                    IconButton(onClick = onCopy, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Outlined.ContentCopy, "Copy", tint = NexusPrimary, modifier = Modifier.size(14.dp))
                     }
-                    IconButton(onClick = onClear, enabled = text.isNotEmpty(), modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Outlined.ClearAll, "Clear Preview", tint = if (text.isNotEmpty()) NexusWarning else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(15.dp))
+                }
+                IconButton(onClick = onPaste, modifier = Modifier.size(24.dp)) {
+                    Icon(Icons.Outlined.ContentPaste, "Paste", tint = NexusTextSecondary, modifier = Modifier.size(14.dp))
+                }
+                IconButton(onClick = onSelectAll, enabled = value.text.isNotEmpty(), modifier = Modifier.size(24.dp)) {
+                    Icon(Icons.Outlined.SelectAll, "Select All", tint = if (value.text.isNotEmpty()) NexusTextSecondary else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(14.dp))
+                }
+                IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(24.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.Undo, "Undo", tint = if (canUndo) NexusPrimary else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(14.dp))
+                }
+                IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(24.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.Redo, "Redo", tint = if (canRedo) NexusPrimary else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(14.dp))
+                }
+                IconButton(onClick = onClear, enabled = value.text.isNotEmpty(), modifier = Modifier.size(24.dp)) {
+                    Icon(Icons.Outlined.ClearAll, "Clear", tint = if (value.text.isNotEmpty()) NexusWarning else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(14.dp))
+                }
+                if (composeMode) {
+                    IconButton(onClick = onSendComposed, enabled = value.text.isNotEmpty(), modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.Send, "Send Text", tint = if (value.text.isNotEmpty()) NexusPrimary else NexusTextSecondary.copy(alpha = 0.35f), modifier = Modifier.size(15.dp))
                     }
                 }
             }
+        }
 
+        // Interactive BasicTextField with suppressed system soft keyboard
+        CompositionLocalProvider(
+            LocalTextInputService provides null,
+            LocalTextSelectionColors provides customSelectionColors
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 34.dp, max = 82.dp)
+                    .heightIn(min = if (isLandscape) 26.dp else 38.dp, max = if (isLandscape) 42.dp else 88.dp)
                     .verticalScroll(scrollState)
             ) {
-                Text(
-                    text = annotated,
-                    color = NexusTextPrimary,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    fontFamily = FontFamily.Monospace
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    textStyle = TextStyle(
+                        color = NexusTextPrimary,
+                        fontSize = if (isLandscape) 12.sp else 13.sp,
+                        lineHeight = 18.sp,
+                        fontFamily = FontFamily.Monospace
+                    ),
+                    cursorBrush = SolidColor(NexusPrimary),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { innerTextField ->
+                        if (value.text.isEmpty()) {
+                            Text(
+                                text = "Tap to place cursor · Type or paste here",
+                                color = NexusTextSecondary.copy(alpha = 0.55f),
+                                fontSize = if (isLandscape) 11.sp else 12.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        innerTextField()
+                    }
                 )
             }
         }
@@ -453,6 +552,8 @@ private fun StandardQwertyBody(
     onKeyEvent: (Byte, Boolean) -> Unit,
     soundPlayer: MechanicalSoundPlayer,
     hapticEnabled: Boolean,
+    spacebarCursorEnabled: Boolean,
+    onSpacebarCursorStep: (Int) -> Unit,
     fnActive: Boolean,
     onToggleFn: () -> Unit,
     capsActive: Boolean,
@@ -606,9 +707,14 @@ private fun StandardQwertyBody(
             NexusMechKey("Ctrl", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.2f).fillMaxHeight(), onStateChange = onCtrlChanged)
             NexusMechKey("Win", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.1f).fillMaxHeight(), onStateChange = onWinChanged)
             NexusMechKey("Alt", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.1f).fillMaxHeight(), onStateChange = onAltChanged)
-            NexusMechKey("Space", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(4.6f).fillMaxHeight(), isWideThock = true) {
-                onKeyEvent(HidKeycodes.KEY_SPACE, it)
-            }
+            SpacebarCursorKey(
+                soundPlayer = soundPlayer,
+                hapticEnabled = hapticEnabled,
+                spacebarCursorEnabled = spacebarCursorEnabled,
+                modifier = Modifier.weight(4.6f).fillMaxHeight(),
+                onSpaceKey = { onKeyEvent(HidKeycodes.KEY_SPACE, it) },
+                onCursorStep = onSpacebarCursorStep
+            )
             NexusToggleKey("Fn", fnActive, NexusWarning, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight(), onToggleFn)
             NexusMechKey("◀", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
                 onKeyEvent(HidKeycodes.KEY_LEFT, it)
@@ -729,6 +835,82 @@ private fun NumpadBody(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SpacebarCursorKey(
+    soundPlayer: MechanicalSoundPlayer,
+    hapticEnabled: Boolean,
+    spacebarCursorEnabled: Boolean,
+    modifier: Modifier = Modifier,
+    onSpaceKey: (Boolean) -> Unit,
+    onCursorStep: (Int) -> Unit
+) {
+    val view = LocalView.current
+    var pressed by remember { mutableStateOf(false) }
+    var cursorModeActive by remember { mutableStateOf(false) }
+    val controller = remember { SpacebarCursorController(stepThresholdPx = 22f) }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(Color(0xFF030503))
+            .padding(bottom = if (pressed) 1.dp else 3.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (cursorModeActive) NexusWarning.copy(alpha = 0.25f) else if (pressed) NexusPrimary else NexusCard)
+            .border(1.dp, if (cursorModeActive) NexusWarning else NexusPrimary.copy(alpha = if (pressed) 1f else 0.35f), RoundedCornerShape(6.dp))
+            .pointerInput(hapticEnabled, spacebarCursorEnabled) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    cursorModeActive = false
+                    controller.reset()
+                    soundPlayer.playKeyDown(true)
+                    if (hapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_PRESS)
+
+                    val downTime = System.currentTimeMillis()
+                    var lastX = down.position.x
+                    var spaceSent = false
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+
+                        val dx = change.position.x - lastX
+                        lastX = change.position.x
+                        val heldMs = System.currentTimeMillis() - downTime
+
+                        if (spacebarCursorEnabled && !cursorModeActive && heldMs >= 320L) {
+                            cursorModeActive = true
+                            if (hapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        }
+                        if (cursorModeActive) {
+                            val steps = controller.onHorizontalDrag(dx)
+                            if (steps != 0) onCursorStep(steps)
+                        }
+                        change.consume()
+                    }
+
+                    if (!cursorModeActive && !spaceSent) {
+                        onSpaceKey(true)
+                        onSpaceKey(false)
+                    }
+                    pressed = false
+                    cursorModeActive = false
+                    controller.reset()
+                    soundPlayer.playKeyUp()
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = if (cursorModeActive) "◀  CURSOR  ▶" else "Space",
+            color = if (cursorModeActive) NexusWarning else if (pressed) NexusBackground else NexusTextPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 

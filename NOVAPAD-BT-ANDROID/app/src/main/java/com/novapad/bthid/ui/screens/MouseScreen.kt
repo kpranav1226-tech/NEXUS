@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
@@ -38,8 +39,14 @@ import androidx.compose.ui.unit.sp
 import com.novapad.bthid.bluetooth.BluetoothHidController
 import com.novapad.bthid.bluetooth.MouseInputSource
 import com.novapad.bthid.core.input.InputEngine
+import com.novapad.bthid.features.mouse.gestures.GestureActionMapper
+import com.novapad.bthid.features.mouse.gestures.GestureSettingsData
+import com.novapad.bthid.features.mouse.gestures.GestureSettingsRepository
+import com.novapad.bthid.features.mouse.gestures.TouchpadGestureEngine
 import com.novapad.bthid.model.NexusSettings
 import com.novapad.bthid.ui.theme.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -47,11 +54,14 @@ import kotlin.math.roundToInt
 fun MouseScreen(
     hidController: BluetoothHidController,
     settings: NexusSettings,
+    gestureRepo: GestureSettingsRepository,
     onBack: () -> Unit,
-    onOpenMouseSettings: () -> Unit
+    onOpenMouseSettings: () -> Unit,
+    onOpenGestureSettings: () -> Unit
 ) {
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var dragModeActive by remember { mutableStateOf(false) }
+    val gestureSettings by gestureRepo.settings.collectAsState()
 
     DisposableEffect(Unit) {
         hidController.acquireMouseSource(MouseInputSource.TOUCH_MOUSE)
@@ -91,8 +101,13 @@ fun MouseScreen(
                 }
                 Text("Mouse", color = NexusTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
-            IconButton(onClick = onOpenMouseSettings, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Outlined.Tune, "Mouse Settings", tint = NexusPrimary, modifier = Modifier.size(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                IconButton(onClick = onOpenGestureSettings, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.Gesture, "Gesture Controls", tint = NexusTextSecondary, modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = onOpenMouseSettings, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.Tune, "Mouse Settings", tint = NexusPrimary, modifier = Modifier.size(20.dp))
+                }
             }
         }
 
@@ -105,6 +120,7 @@ fun MouseScreen(
                 NexusTouchpad(
                     hidController = hidController,
                     settings = settings,
+                    gestureSettings = gestureSettings,
                     primaryBtnIndex = primaryBtnIndex,
                     secondaryBtnIndex = secondaryBtnIndex,
                     modifier = Modifier.weight(0.73f).fillMaxHeight()
@@ -167,6 +183,7 @@ fun MouseScreen(
             NexusTouchpad(
                 hidController = hidController,
                 settings = settings,
+                gestureSettings = gestureSettings,
                 primaryBtnIndex = primaryBtnIndex,
                 secondaryBtnIndex = secondaryBtnIndex,
                 modifier = Modifier.fillMaxWidth().weight(1f)
@@ -246,13 +263,30 @@ fun MouseScreen(
 private fun NexusTouchpad(
     hidController: BluetoothHidController,
     settings: NexusSettings,
+    gestureSettings: GestureSettingsData,
     primaryBtnIndex: Int,
     secondaryBtnIndex: Int,
     modifier: Modifier = Modifier
 ) {
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
+    val gestureEngine = remember { TouchpadGestureEngine() }
     var remX by remember { mutableFloatStateOf(0f) }
     var remY by remember { mutableFloatStateOf(0f) }
-    var scrollRem by remember { mutableFloatStateOf(0f) }
+    var gestureToast by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(gestureToast) {
+        if (gestureToast != null) {
+            delay(1400L)
+            gestureToast = null
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            gestureEngine.cancel()
+        }
+    }
 
     Box(
         modifier = modifier
@@ -269,71 +303,68 @@ private fun NexusTouchpad(
                 settings.pointerAcceleration,
                 settings.tapToClick,
                 settings.naturalScrolling,
-                settings.scrollSpeed
+                settings.scrollSpeed,
+                gestureSettings
             ) {
-                awaitEachGesture {
-                    val firstDown = awaitFirstDown(requireUnconsumed = false)
-                    val downTime = System.currentTimeMillis()
-                    var maxPointers = 1
-                    var totalMoved = 0f
-                    var lastPos = firstDown.position
-                    var lastTwoFingerY: Float? = null
-
+                awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
-                        val pressed = event.changes.filter { it.pressed }
-                        if (pressed.isEmpty()) break
-
-                        if (pressed.size > maxPointers) maxPointers = pressed.size
-
-                        if (pressed.size == 1 && maxPointers == 1) {
-                            val p = pressed[0]
-                            val delta = p.position - lastPos
-                            lastPos = p.position
-                            totalMoved += abs(delta.x) + abs(delta.y)
-
-                            val totalX = InputEngine.processMouseDelta(delta.x, settings.pointerSpeed, settings.pointerAcceleration) + remX
-                            val totalY = InputEngine.processMouseDelta(delta.y, settings.pointerSpeed, settings.pointerAcceleration) + remY
-                            val dx = totalX.roundToInt()
-                            val dy = totalY.roundToInt()
-                            remX = totalX - dx
-                            remY = totalY - dy
-                            if (dx != 0 || dy != 0) {
-                                hidController.moveMouse(dx, dy)
-                            }
-                            p.consume()
-                        } else if (pressed.size >= 2) {
-                            val avgY = pressed.map { it.position.y }.average().toFloat()
-                            val prevY = lastTwoFingerY
-                            lastTwoFingerY = avgY
-                            if (prevY != null) {
-                                val dy = avgY - prevY
-                                totalMoved += abs(dy)
-                                val dir = if (settings.naturalScrolling) 1f else -1f
-                                scrollRem += (dy * dir * settings.scrollSpeed) / 18f
-                                val step = scrollRem.toInt()
-                                if (step != 0) {
-                                    scrollRem -= step
-                                    hidController.moveMouse(0, 0, step)
+                        val isCancel = event.type == PointerEventType.Exit
+                        val pressed = event.changes.filter { it.pressed }.map {
+                            TouchpadGestureEngine.PointerPoint(it.id.value, it.position.x, it.position.y)
+                        }
+                        val outputs = gestureEngine.onFrame(
+                            pressedPointers = pressed,
+                            nowMs = System.currentTimeMillis(),
+                            settings = gestureSettings,
+                            tapToClickEnabled = settings.tapToClick,
+                            naturalScrolling = settings.naturalScrolling,
+                            scrollSpeed = settings.scrollSpeed,
+                            isCancelled = isCancel
+                        )
+                        outputs.forEach { out ->
+                            when (out) {
+                                is TouchpadGestureEngine.OutputEvent.MoveCursor -> {
+                                    val totalX = InputEngine.processMouseDelta(out.dx, settings.pointerSpeed, settings.pointerAcceleration) + remX
+                                    val totalY = InputEngine.processMouseDelta(out.dy, settings.pointerSpeed, settings.pointerAcceleration) + remY
+                                    val dx = totalX.roundToInt()
+                                    val dy = totalY.roundToInt()
+                                    remX = totalX - dx
+                                    remY = totalY - dy
+                                    if (dx != 0 || dy != 0) {
+                                        hidController.moveMouse(dx, dy)
+                                    }
+                                }
+                                is TouchpadGestureEngine.OutputEvent.Scroll -> {
+                                    if (out.verticalSteps != 0) {
+                                        hidController.moveMouse(0, 0, out.verticalSteps)
+                                    }
+                                }
+                                is TouchpadGestureEngine.OutputEvent.DragStateChanged -> {
+                                    hidController.setMouseButton(primaryBtnIndex, out.dragging)
+                                    if (out.dragging) gestureToast = "Drag Active"
+                                }
+                                is TouchpadGestureEngine.OutputEvent.TriggerGesture -> {
+                                    val act = gestureSettings.mappings[out.gesture]
+                                    if (act != null) {
+                                        if (gestureSettings.hapticFeedback && settings.hapticEnabled) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_PRESS)
+                                        }
+                                        if (out.gesture.fingerCount >= 2) {
+                                            gestureToast = "${out.gesture.label} · ${act.label}"
+                                        }
+                                        scope.launch {
+                                            GestureActionMapper.executeAction(act, hidController, primaryBtnIndex, secondaryBtnIndex)
+                                        }
+                                    }
                                 }
                             }
-                            pressed.forEach { it.consume() }
                         }
-                    }
-
-                    remX = 0f
-                    remY = 0f
-                    scrollRem = 0f
-
-                    val elapsed = System.currentTimeMillis() - downTime
-                    if (elapsed < 220L && totalMoved < 18f) {
-                        if (maxPointers >= 2) {
-                            hidController.setMouseButton(secondaryBtnIndex, true)
-                            hidController.setMouseButton(secondaryBtnIndex, false)
-                        } else if (settings.tapToClick) {
-                            hidController.setMouseButton(primaryBtnIndex, true)
-                            hidController.setMouseButton(primaryBtnIndex, false)
+                        if (pressed.isEmpty() || isCancel) {
+                            remX = 0f
+                            remY = 0f
                         }
+                        event.changes.forEach { it.consume() }
                     }
                 }
             },
@@ -373,6 +404,23 @@ private fun NexusTouchpad(
                 close()
             }
             drawPath(cursorPath, color = NexusPrimary)
+        }
+
+        val toast = gestureToast
+        if (toast != null) {
+            Text(
+                text = toast,
+                color = NexusPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(NexusBackground.copy(alpha = 0.86f))
+                    .border(1.dp, NexusPrimary.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            )
         }
     }
 }

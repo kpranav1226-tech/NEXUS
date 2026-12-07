@@ -48,6 +48,8 @@ class NexusSettings(context: Context) {
     // Keyboard settings
     var mechSoundEnabled by mutableStateOf(prefs.getBoolean("mech_sound", true))
     var hapticEnabled by mutableStateOf(prefs.getBoolean("haptic_enabled", true))
+    var spacebarCursorEnabled by mutableStateOf(prefs.getBoolean("spacebar_cursor_enabled", true))
+    var composeAndSendMode by mutableStateOf(prefs.getBoolean("compose_send_mode", false))
 
     // Gamepad settings (validated ranges)
     var gamepadVibration by mutableStateOf(prefs.getBoolean("gp_vibration", true))
@@ -120,6 +122,8 @@ class NexusSettings(context: Context) {
             .putBoolean("drag_lock", dragLock)
             .putBoolean("mech_sound", mechSoundEnabled)
             .putBoolean("haptic_enabled", hapticEnabled)
+            .putBoolean("spacebar_cursor_enabled", spacebarCursorEnabled)
+            .putBoolean("compose_send_mode", composeAndSendMode)
             .putBoolean("gp_vibration", gamepadVibration)
             .putFloat("gp_deadzone", gamepadDeadzone)
             .putFloat("gp_sensitivity", gamepadSensitivity)
