@@ -233,6 +233,8 @@ fun SettingsScreen(
     settings: NexusSettings,
     soundPlayer: MechanicalSoundPlayer,
     onOpenDevices: () -> Unit,
+    onOpenConnections: () -> Unit = {},
+    onOpenConnectionDiagnostics: () -> Unit = {},
     onOpenMouseSettings: () -> Unit,
     onOpenKeyboardSettings: () -> Unit,
     onOpenGamepadSettings: () -> Unit,
@@ -249,7 +251,9 @@ fun SettingsScreen(
     ) {
         Text("Settings", color = NexusTextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
 
-        SettingsNavRow("Connection", "Pair / Manage devices", Icons.Outlined.Bluetooth, onOpenDevices)
+        SettingsNavRow("Connect to Your Computer", "Bluetooth HID, Wi-Fi Direct, Same Wi-Fi, USB", Icons.Outlined.Hub, onOpenConnections)
+        SettingsNavRow("Connection Diagnostics", "Inspect transport health, auth, and TLS", Icons.Outlined.HealthAndSafety, onOpenConnectionDiagnostics)
+        SettingsNavRow("Bluetooth Devices", "Pair / Manage Bluetooth HID devices", Icons.Outlined.Bluetooth, onOpenDevices)
         SettingsNavRow("Mouse Settings", "Pointer speed, acceleration, scroll", Icons.Outlined.Mouse, onOpenMouseSettings)
         SettingsNavRow("Keyboard Settings", "Mechanical sound, macros", Icons.Outlined.Keyboard, onOpenKeyboardSettings)
         SettingsNavRow("Controller Layout", "Deadzone, curves, compatibility", Icons.Outlined.SportsEsports, onOpenGamepadSettings)

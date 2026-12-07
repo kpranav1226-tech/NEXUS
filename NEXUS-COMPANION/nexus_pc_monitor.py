@@ -1189,6 +1189,80 @@ def handle_client(
             pass
 
 
+class WifiDirectAdvertiser:
+    """
+    Starts Windows WinRT WiFiDirectAdvertisementPublisher so Android WifiP2pManager
+    can discover and negotiate a Wi-Fi Direct group with this Windows PC when supported
+    by the Wi-Fi adapter and driver.
+    """
+
+    def __init__(self) -> None:
+        self._proc: subprocess.Popen[str] | None = None
+        self.status = "NOT_STARTED"
+
+    def start(self) -> str:
+        ps_script = """
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  [Windows.Devices.WiFiDirect.WiFiDirectAdvertisementPublisher,Windows.Devices.WiFiDirect,ContentType=WindowsRuntime] | Out-Null
+  $pub = [Windows.Devices.WiFiDirect.WiFiDirectAdvertisementPublisher]::new()
+  $pub.Advertisement.ListenStateDiscoverability = [Windows.Devices.WiFiDirect.WiFiDirectAdvertisementListenStateDiscoverability]::Normal
+  $pub.Advertisement.IsAutonomousGroupOwnerEnabled = $true
+  $pub.Start()
+  Start-Sleep -Milliseconds 600
+  Write-Output ("WFD_STATUS:" + $pub.Status)
+  while ($true) { Start-Sleep -Seconds 2 }
+} catch {
+  Write-Output ("WFD_ERROR:" + $_.Exception.Message)
+}
+"""
+        try:
+            self._proc = subprocess.Popen(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if self._proc.stdout:
+                line = self._proc.stdout.readline().strip()
+                if line.startswith("WFD_STATUS:"):
+                    self.status = line.split(":", 1)[1].strip()
+                elif line.startswith("WFD_ERROR:"):
+                    self.status = f"UNSUPPORTED ({line.split(':', 1)[1].strip()})"
+                else:
+                    self.status = line or "UNKNOWN"
+        except Exception as exc:
+            self.status = f"UNSUPPORTED ({exc})"
+        return self.status
+
+    def stop(self) -> None:
+        if self._proc:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=3)
+            except Exception:
+                pass
+            self._proc = None
+
+
+def _detect_usb_rndis_interfaces() -> list[str]:
+    found: list[str] = []
+    try:
+        stats = psutil.net_if_stats()
+        for iface, addrs in psutil.net_if_addrs().items():
+            lname = iface.lower()
+            if "rndis" in lname or "usb" in lname or "ncm" in lname:
+                st = stats.get(iface)
+                if st and st.isup:
+                    ips = [a.address for a in addrs if a.family == socket.AF_INET]
+                    if ips:
+                        found.append(f"{iface} ({ips[0]})")
+    except Exception:
+        pass
+    return found
+
+
 def build_pairing_payload(port: int, token: str, cert_sha256: str, companion_id: str) -> dict[str, Any]:
     ips = _local_ipv4_addresses()
     return {
@@ -1209,6 +1283,7 @@ def main() -> None:
     parser.add_argument("--host", default="0.0.0.0", help="Bind address (default 0.0.0.0)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"TLS port (default {DEFAULT_PORT})")
     parser.add_argument("--no-discovery", action="store_true", help="Disable mDNS/UDP local network discovery")
+    parser.add_argument("--no-wifi-direct", action="store_true", help="Disable Windows WinRT Wi-Fi Direct advertisement")
     parser.add_argument("--rotate-token", action="store_true", help="Rotate pairing token on startup")
     parser.add_argument("--revoke", metavar="DEVICE_ID", help="Revoke a paired device ID and exit")
     parser.add_argument("--list-devices", action="store_true", help="List paired devices and exit")
@@ -1246,6 +1321,7 @@ def main() -> None:
 
     mdns_adv: MdnsServiceAdvertiser | None = None
     udp_adv: UdpDiscoveryResponder | None = None
+    wfd_adv: WifiDirectAdvertiser | None = None
     if not args.no_discovery:
         mdns_adv = MdnsServiceAdvertiser(
             hostname=collector.static.hostname,
@@ -1263,15 +1339,23 @@ def main() -> None:
             cert_sha256=fingerprint,
         )
         udp_adv.start()
+    if not args.no_wifi_direct:
+        wfd_adv = WifiDirectAdvertiser()
+        wfd_status = wfd_adv.start()
+    else:
+        wfd_status = "Disabled (--no-wifi-direct)"
 
+    usb_ifaces = _detect_usb_rndis_interfaces()
     paired_count = sum(1 for d in pairing.list_devices() if not d.get("revoked"))
     print("============================================================")
-    print("  NEXUS PC Monitor Companion (TLS + Discovery + Auth)")
+    print("  NEXUS PC Monitor Companion (Universal Transports)")
     print("============================================================")
     print(f"  Hostname    : {payload['hostname']} ({collector.static.os_name})")
     print(f"  CompanionID : {pairing.companion_id}")
     print(f"  Listening   : {args.host}:{args.port} (TLS 1.2+)")
-    print(f"  Discovery   : {'Disabled (--no-discovery)' if args.no_discovery else f'Active ({MDNS_SERVICE_TYPE} + UDP {DISCOVERY_UDP_PORT})'}")
+    print(f"  Same-Wi-Fi  : {'Disabled (--no-discovery)' if args.no_discovery else f'Active ({MDNS_SERVICE_TYPE} + UDP {DISCOVERY_UDP_PORT})'}")
+    print(f"  Wi-Fi Direct: {wfd_status}")
+    print(f"  USB RNDIS   : {', '.join(usb_ifaces) if usb_ifaces else 'No active USB RNDIS/NCM adapter'}")
     print(f"  Local IPs   : {', '.join(payload['alternateHosts'])}")
     print(f"  Paired Devs : {paired_count} active")
     print(f"  TLS SHA-256 : {fingerprint}")
@@ -1306,6 +1390,8 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\nShutting down NEXUS PC Monitor Companion...")
     finally:
+        if wfd_adv:
+            wfd_adv.stop()
         if mdns_adv:
             mdns_adv.stop()
         if udp_adv:

@@ -66,7 +66,9 @@ enum class NexusRoute {
     AIR_MOUSE_DIAGNOSTICS,
     NAVIGATION_LAYOUT,
     TOUCHPAD_GESTURES,
-    PC_MONITOR
+    PC_MONITOR,
+    CONNECTIONS,
+    CONNECTION_DIAGNOSTICS
 }
 
 @Composable
@@ -97,11 +99,20 @@ fun NexusRoot(
         ) ?: "nexus-android"
         com.novapad.bthid.features.pcmonitor.PcMonitorClient(deviceId = devId)
     }
+    val universalConnectionManager = remember {
+        com.novapad.bthid.core.connections.UniversalConnectionManager(
+            context = context.applicationContext,
+            hidController = hidController,
+            monitorRepo = pcMonitorRepo,
+            monitorClient = pcMonitorClient
+        )
+    }
 
     DisposableEffect(Unit) {
         onDispose {
             airMouseEngine.cleanup()
             pcMonitorClient.disconnect()
+            universalConnectionManager.cleanup()
         }
     }
 
@@ -225,6 +236,7 @@ fun NexusRoot(
                     navLayoutSettings = navLayoutSettings,
                     pcMonitorRepo = pcMonitorRepo,
                     pcMonitorClient = pcMonitorClient,
+                    universalConnectionManager = universalConnectionManager,
                     hasPermissions = hasPermissions,
                     onRequestPermissions = onRequestPermissions,
                     onMakeDiscoverable = onMakeDiscoverable,
@@ -255,6 +267,7 @@ private fun NexusScreenContent(
     navLayoutSettings: NavigationLayoutSettings,
     pcMonitorRepo: com.novapad.bthid.features.pcmonitor.PcMonitorRepository,
     pcMonitorClient: com.novapad.bthid.features.pcmonitor.PcMonitorClient,
+    universalConnectionManager: com.novapad.bthid.core.connections.UniversalConnectionManager,
     hasPermissions: Boolean,
     onRequestPermissions: () -> Unit,
     onMakeDiscoverable: () -> Unit,
@@ -310,6 +323,8 @@ private fun NexusScreenContent(
             settings = settings,
             soundPlayer = soundPlayer,
             onOpenDevices = { onNavigate(NexusRoute.DEVICES) },
+            onOpenConnections = { onNavigate(NexusRoute.CONNECTIONS) },
+            onOpenConnectionDiagnostics = { onNavigate(NexusRoute.CONNECTION_DIAGNOSTICS) },
             onOpenMouseSettings = { onNavigate(NexusRoute.MOUSE_SETTINGS) },
             onOpenKeyboardSettings = { onNavigate(NexusRoute.KEYBOARD_SETTINGS) },
             onOpenGamepadSettings = { onNavigate(NexusRoute.GAMEPAD_SETTINGS) },
@@ -484,6 +499,17 @@ private fun NexusScreenContent(
             repository = pcMonitorRepo,
             client = pcMonitorClient,
             onBack = { onNavigate(NexusRoute.HOME) }
+        )
+        NexusRoute.CONNECTIONS -> com.novapad.bthid.features.connections.ConnectionDashboardScreen(
+            manager = universalConnectionManager,
+            onOpenBluetoothDevices = { onNavigate(NexusRoute.DEVICES) },
+            onOpenPcMonitor = { onNavigate(NexusRoute.PC_MONITOR) },
+            onOpenDiagnostics = { onNavigate(NexusRoute.CONNECTION_DIAGNOSTICS) },
+            onBack = { onNavigate(NexusRoute.HOME) }
+        )
+        NexusRoute.CONNECTION_DIAGNOSTICS -> com.novapad.bthid.features.connections.ConnectionDiagnosticsScreen(
+            manager = universalConnectionManager,
+            onBack = { onNavigate(NexusRoute.CONNECTIONS) }
         )
     }
 }
