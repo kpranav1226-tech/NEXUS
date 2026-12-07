@@ -46,6 +46,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.novapad.bthid.bluetooth.BluetoothHidController
 import com.novapad.bthid.bluetooth.HidConnectionState
+import com.novapad.bthid.bluetooth.HidKeycodes
 import com.novapad.bthid.features.airmouse.data.*
 import com.novapad.bthid.features.airmouse.domain.AirMouseEngine
 import com.novapad.bthid.ui.theme.*
@@ -76,6 +77,10 @@ fun AirMouseScreen(
     val connState by hidController.connectionState.collectAsState()
     val connectedDevice by hidController.connectedDevice.collectAsState()
     val hidSupported by hidController.hidSupported.collectAsState()
+    val precisionActive by engine.precisionActive.collectAsState()
+    val dragLockActive by engine.dragLockActive.collectAsState()
+    val dragLockRemSec by engine.dragLockRemainingSec.collectAsState()
+    val connectionLost by engine.connectionLost.collectAsState()
 
     val isLocked = settings.screenLockEnabled
     var statusBanner by remember { mutableStateOf<String?>(null) }
@@ -219,6 +224,21 @@ fun AirMouseScreen(
                 )
             }
 
+            if (connState != HidConnectionState.CONNECTED && (connectionLost || hidController.bondedDevices.collectAsState().value.isNotEmpty())) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(NexusPrimary.copy(alpha = 0.2f))
+                        .border(1.dp, NexusPrimary, RoundedCornerShape(8.dp))
+                        .clickable {
+                            if (engine.reconnectLastDevice()) statusBanner = "Reconnecting..."
+                        }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                ) {
+                    Text("Reconnect", color = NexusPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = { if (!isLocked) onOpenCalibration() else statusBanner = "Unlock Screen Lock first" },
@@ -231,6 +251,29 @@ fun AirMouseScreen(
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(Icons.Outlined.Settings, "Air Mouse Settings", tint = NexusPrimary, modifier = Modifier.size(19.dp))
+                }
+            }
+        }
+
+        // Air Mouse Profile Strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (isLocked) 0.5f else 1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            AirMouseProfileId.entries.forEach { prof ->
+                val selected = settings.activeProfile == prof
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) NexusPrimary.copy(alpha = 0.2f) else NexusSurface)
+                        .border(1.dp, if (selected) NexusPrimary else NexusBorder, RoundedCornerShape(8.dp))
+                        .clickable(enabled = !isLocked) { engine.applyProfile(prof) }
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Text(prof.title, color = if (selected) NexusPrimary else NexusTextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -323,6 +366,23 @@ fun AirMouseScreen(
                         volUpLabel = settings.volumeUpAction.label,
                         volDownLabel = settings.volumeDownAction.label
                     )
+                    ProQuickControlsBar(
+                        isLocked = isLocked,
+                        precisionActive = precisionActive,
+                        dragLockActive = dragLockActive,
+                        dragLockRemSec = dragLockRemSec,
+                        presentationEnabled = settings.presentationModeEnabled,
+                        onTogglePrecision = { engine.togglePrecision() },
+                        onToggleDragLock = { engine.toggleDragLock() },
+                        onScrollStep = { engine.sendScroll(it) },
+                        onTogglePresentation = { updateSettings { it.copy(presentationModeEnabled = !it.presentationModeEnabled) } }
+                    )
+                    if (settings.presentationModeEnabled) {
+                        PresentationControlBar(
+                            enabled = !isLocked,
+                            onSendKey = { code, mod -> engine.sendPresentationKey(code, mod) }
+                        )
+                    }
                 }
             }
         } else {
@@ -363,6 +423,25 @@ fun AirMouseScreen(
                     onStart = { engine.start() },
                     onStop = { engine.stop() }
                 )
+
+                ProQuickControlsBar(
+                    isLocked = isLocked,
+                    precisionActive = precisionActive,
+                    dragLockActive = dragLockActive,
+                    dragLockRemSec = dragLockRemSec,
+                    presentationEnabled = settings.presentationModeEnabled,
+                    onTogglePrecision = { engine.togglePrecision() },
+                    onToggleDragLock = { engine.toggleDragLock() },
+                    onScrollStep = { engine.sendScroll(it) },
+                    onTogglePresentation = { updateSettings { it.copy(presentationModeEnabled = !it.presentationModeEnabled) } }
+                )
+
+                if (settings.presentationModeEnabled) {
+                    PresentationControlBar(
+                        enabled = !isLocked,
+                        onSendKey = { code, mod -> engine.sendPresentationKey(code, mod) }
+                    )
+                }
 
                 DpiControlCard(
                     dpi = settings.dpi,
@@ -596,6 +675,142 @@ private fun MotionStatusAndOrientationPanel(
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProQuickControlsBar(
+    isLocked: Boolean,
+    precisionActive: Boolean,
+    dragLockActive: Boolean,
+    dragLockRemSec: Int,
+    presentationEnabled: Boolean,
+    onTogglePrecision: () -> Unit,
+    onToggleDragLock: () -> Unit,
+    onScrollStep: (Int) -> Unit,
+    onTogglePresentation: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().alpha(if (isLocked) 0.5f else 1f),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Precision Mode Toggle
+        ProPill(
+            label = if (precisionActive) "Precision ON" else "Precision",
+            active = precisionActive,
+            enabled = !isLocked,
+            modifier = Modifier.weight(1f),
+            onClick = onTogglePrecision
+        )
+        // Drag Lock Toggle with countdown
+        ProPill(
+            label = if (dragLockActive) "Drag ${dragLockRemSec}s" else "Drag Lock",
+            active = dragLockActive,
+            accent = NexusWarning,
+            enabled = !isLocked,
+            modifier = Modifier.weight(1f),
+            onClick = onToggleDragLock
+        )
+        // Scroll Up / Down quick buttons
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(NexusCard)
+                .border(1.dp, NexusBorder, RoundedCornerShape(10.dp)),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "▲",
+                color = NexusPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable(enabled = !isLocked) { onScrollStep(-2) }.padding(horizontal = 9.dp, vertical = 6.dp)
+            )
+            Text("Scr", color = NexusTextSecondary, fontSize = 9.sp)
+            Text(
+                text = "▼",
+                color = NexusPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable(enabled = !isLocked) { onScrollStep(2) }.padding(horizontal = 9.dp, vertical = 6.dp)
+            )
+        }
+        // Presentation Mode Toggle
+        ProPill(
+            label = "Present",
+            active = presentationEnabled,
+            enabled = !isLocked,
+            modifier = Modifier.weight(0.85f),
+            onClick = onTogglePresentation
+        )
+    }
+}
+
+@Composable
+private fun ProPill(
+    label: String,
+    active: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    accent: Color = NexusPrimary,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) accent.copy(alpha = 0.2f) else NexusCard)
+            .border(1.dp, if (active) accent else NexusBorder, RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (active) accent else NexusTextPrimary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun PresentationControlBar(
+    enabled: Boolean,
+    onSendKey: (Byte, Byte) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.45f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(NexusSurface)
+            .border(1.dp, NexusPrimary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+            .padding(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        listOf(
+            Triple("◀ Prev", HidKeycodes.KEY_LEFT, HidKeycodes.MOD_NONE),
+            Triple("Next ▶", HidKeycodes.KEY_RIGHT, HidKeycodes.MOD_NONE),
+            Triple("Start F5", HidKeycodes.KEY_F5, HidKeycodes.MOD_NONE),
+            Triple("Blank B", HidKeycodes.KEY_B, HidKeycodes.MOD_NONE),
+            Triple("Laser", HidKeycodes.KEY_L, HidKeycodes.MOD_LEFT_CTRL),
+            Triple("Esc", HidKeycodes.KEY_ESC, HidKeycodes.MOD_NONE)
+        ).forEach { (label, code, mod) ->
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(NexusCard)
+                    .border(1.dp, NexusBorder, RoundedCornerShape(8.dp))
+                    .clickable(enabled = enabled) { onSendKey(code, mod) }
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(label, color = NexusPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
     }

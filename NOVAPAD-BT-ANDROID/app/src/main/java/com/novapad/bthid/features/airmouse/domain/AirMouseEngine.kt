@@ -1,9 +1,11 @@
 package com.novapad.bthid.features.airmouse.domain
 
+import android.bluetooth.BluetoothDevice
 import android.content.Context
 import android.view.Surface
 import com.novapad.bthid.bluetooth.BluetoothHidController
 import com.novapad.bthid.bluetooth.HidConnectionState
+import com.novapad.bthid.bluetooth.HidKeycodes
 import com.novapad.bthid.bluetooth.HidProfileMode
 import com.novapad.bthid.bluetooth.MouseInputSource
 import com.novapad.bthid.features.airmouse.data.*
@@ -34,6 +36,23 @@ class AirMouseEngine(
 
     private val _recenterStatus = MutableStateFlow<String?>(null)
     val recenterStatus: StateFlow<String?> = _recenterStatus.asStateFlow()
+
+    private val _precisionActive = MutableStateFlow(false)
+    val precisionActive: StateFlow<Boolean> = _precisionActive.asStateFlow()
+
+    private val _dragLockActive = MutableStateFlow(false)
+    val dragLockActive: StateFlow<Boolean> = _dragLockActive.asStateFlow()
+
+    private val _dragLockRemainingSec = MutableStateFlow(0)
+    val dragLockRemainingSec: StateFlow<Int> = _dragLockRemainingSec.asStateFlow()
+
+    private val _lastConnectedDevice = MutableStateFlow<BluetoothDevice?>(null)
+    val lastConnectedDevice: StateFlow<BluetoothDevice?> = _lastConnectedDevice.asStateFlow()
+
+    private val _connectionLost = MutableStateFlow(false)
+    val connectionLost: StateFlow<Boolean> = _connectionLost.asStateFlow()
+
+    private var dragLockJob: Job? = null
 
     private val _tiltClickEvents = MutableSharedFlow<TiltClickAction>(extraBufferCapacity = 8)
     val tiltClickEvents: SharedFlow<TiltClickAction> = _tiltClickEvents.asSharedFlow()
@@ -99,11 +118,25 @@ class AirMouseEngine(
             }
         }
         scope.launch {
+            hidController.connectedDevice.collect { dev ->
+                if (dev != null) {
+                    _lastConnectedDevice.value = dev
+                    _connectionLost.value = false
+                }
+            }
+        }
+        scope.launch {
             hidController.connectionState.collect { connState ->
-                if (connState != HidConnectionState.CONNECTED && _settings.value.autoStopOnDisconnect) {
-                    if (_runState.value != AirMouseRunState.STOPPED) {
+                if (connState != HidConnectionState.CONNECTED) {
+                    if (_lastConnectedDevice.value != null && connState == HidConnectionState.READY) {
+                        _connectionLost.value = true
+                    }
+                    releaseDragLock()
+                    if (_settings.value.autoStopOnDisconnect && _runState.value != AirMouseRunState.STOPPED) {
                         stop()
                     }
+                } else {
+                    _connectionLost.value = false
                 }
             }
         }
@@ -178,6 +211,7 @@ class AirMouseEngine(
         mapper.reset()
         tiltDetector.reset()
         releaseVolumeButtons()
+        releaseDragLock()
         suppressCursorForTilt = false
         smoothX = 0f
         smoothY = 0f
@@ -300,6 +334,124 @@ class AirMouseEngine(
         hidController.setMouseButton(buttonIndex, pressed)
     }
 
+    fun setPrecisionActive(active: Boolean) {
+        _precisionActive.value = active
+    }
+
+    fun togglePrecision() {
+        _precisionActive.value = !_precisionActive.value
+    }
+
+    fun toggleDragLock() {
+        if (_dragLockActive.value) {
+            releaseDragLock()
+        } else {
+            hidController.setProfileMode(HidProfileMode.COMBO)
+            hidController.acquireMouseSource(MouseInputSource.AIR_MOUSE)
+            hidController.setMouseButton(0, true)
+            _dragLockActive.value = true
+            val timeoutSec = _settings.value.dragLockTimeoutSec.coerceIn(5, 60)
+            _dragLockRemainingSec.value = timeoutSec
+            dragLockJob?.cancel()
+            dragLockJob = scope.launch {
+                for (sec in timeoutSec downTo 1) {
+                    _dragLockRemainingSec.value = sec
+                    delay(1000L)
+                }
+                releaseDragLock()
+            }
+        }
+    }
+
+    fun releaseDragLock() {
+        dragLockJob?.cancel()
+        dragLockJob = null
+        if (_dragLockActive.value) {
+            _dragLockActive.value = false
+            _dragLockRemainingSec.value = 0
+            hidController.setMouseButton(0, false)
+        }
+    }
+
+    fun sendScroll(rawSteps: Int) {
+        if (rawSteps == 0) return
+        val cfg = _settings.value
+        val dir = if (cfg.naturalScrolling) 1 else -1
+        val scaled = (rawSteps * dir * cfg.scrollSensitivity).toInt().let {
+            if (it == 0) (if (rawSteps * dir > 0) 1 else -1) else it
+        }
+        hidController.setProfileMode(HidProfileMode.COMBO)
+        hidController.acquireMouseSource(MouseInputSource.AIR_MOUSE)
+        hidController.moveMouse(0, 0, scaled.coerceIn(-20, 20))
+    }
+
+    fun sendPresentationKey(keyCode: Byte, modifier: Byte = HidKeycodes.MOD_NONE) {
+        hidController.setProfileMode(HidProfileMode.COMBO)
+        hidController.sendKeyTap(keyCode, modifier)
+    }
+
+    fun reconnectLastDevice(): Boolean {
+        val dev = _lastConnectedDevice.value ?: hidController.bondedDevices.value.firstOrNull()?.device
+        hidController.initialize()
+        if (dev != null) {
+            hidController.connect(dev)
+            return true
+        }
+        return false
+    }
+
+    fun applyProfile(profile: AirMouseProfileId) {
+        scope.launch {
+            settingsRepo.updateSettings { cur ->
+                when (profile) {
+                    AirMouseProfileId.PRODUCTIVITY -> cur.copy(
+                        activeProfile = profile,
+                        dpi = 1200,
+                        smoothingStrength = 0.45f,
+                        motionStabilization = 0.35f,
+                        smartAccelerationEnabled = true,
+                        cursorAcceleration = 0.35f,
+                        samplingRate = SamplingRatePreset.BALANCED,
+                        presentationModeEnabled = false
+                    )
+                    AirMouseProfileId.PRECISION -> cur.copy(
+                        activeProfile = profile,
+                        dpi = 750,
+                        smoothingStrength = 0.55f,
+                        motionStabilization = 0.60f,
+                        smartAccelerationEnabled = false,
+                        cursorAcceleration = 0.15f,
+                        samplingRate = SamplingRatePreset.BALANCED,
+                        presentationModeEnabled = false
+                    )
+                    AirMouseProfileId.GAMING -> cur.copy(
+                        activeProfile = profile,
+                        dpi = 2000,
+                        smoothingStrength = 0.20f,
+                        motionStabilization = 0.15f,
+                        smartAccelerationEnabled = true,
+                        cursorAcceleration = 0.55f,
+                        samplingRate = SamplingRatePreset.GAMING,
+                        presentationModeEnabled = false
+                    )
+                    AirMouseProfileId.PRESENTATION -> cur.copy(
+                        activeProfile = profile,
+                        dpi = 1000,
+                        smoothingStrength = 0.50f,
+                        motionStabilization = 0.45f,
+                        smartAccelerationEnabled = true,
+                        presentationModeEnabled = true,
+                        volumeButtonsEnabled = true,
+                        restoreNormalVolume = false,
+                        volumeUpAction = VolumeButtonAction.NEXT_SLIDE,
+                        volumeDownAction = VolumeButtonAction.PREV_SLIDE
+                    )
+                    AirMouseProfileId.CUSTOM -> cur.copy(activeProfile = profile)
+                }
+            }
+        }
+    }
+
     fun releaseVolumeButtons() {
         val outs = volumeController.releaseAll()
         if (outs.isNotEmpty()) {
@@ -348,6 +500,15 @@ class AirMouseEngine(
                         hidController.setMouseButton(out.buttonIndex, false)
                     }
                     _volumeClickEvents.tryEmit(out.buttonIndex)
+                }
+                is VolumeButtonMouseController.Output.SpecialAction -> {
+                    when (out.action) {
+                        VolumeButtonAction.SCROLL_UP -> sendScroll(-2)
+                        VolumeButtonAction.SCROLL_DOWN -> sendScroll(2)
+                        VolumeButtonAction.NEXT_SLIDE -> sendPresentationKey(HidKeycodes.KEY_RIGHT)
+                        VolumeButtonAction.PREV_SLIDE -> sendPresentationKey(HidKeycodes.KEY_LEFT)
+                        else -> Unit
+                    }
                 }
             }
         }
@@ -482,12 +643,16 @@ class AirMouseEngine(
         val dirY = if (cfg.invertY) -1f else 1f
 
         val dpiScale = MotionFilter.dpiMultiplier(cfg.dpi)
-        val baseScale = 68f * dpiScale * cfg.overallSensitivity * cfg.tiltSensitivity * cfg.motionResponse * dt * 60f
-        val targetX = if (suppressCursorForTilt) 0f else MotionFilter.applySensitivityAndAcceleration(dzX * dirTilt * dirX, baseScale * cfg.horizontalSensitivity, cfg.cursorAcceleration)
-        val targetY = MotionFilter.applySensitivityAndAcceleration(dzY * dirTilt * dirY, baseScale * cfg.verticalSensitivity, cfg.cursorAcceleration)
+        val precScale = if (_precisionActive.value) cfg.precisionModeScale else 1.0f
+        val accel = if (cfg.smartAccelerationEnabled) cfg.cursorAcceleration else 0f
+        val baseScale = 68f * dpiScale * precScale * cfg.overallSensitivity * cfg.tiltSensitivity * cfg.motionResponse * dt * 60f
+        val targetX = if (suppressCursorForTilt) 0f else MotionFilter.applySensitivityAndAcceleration(dzX * dirTilt * dirX, baseScale * cfg.horizontalSensitivity, accel)
+        val targetY = MotionFilter.applySensitivityAndAcceleration(dzY * dirTilt * dirY, baseScale * cfg.verticalSensitivity, accel)
 
-        smoothX = MotionFilter.lowPass(smoothX, targetX, cfg.smoothingStrength)
-        smoothY = MotionFilter.lowPass(smoothY, targetY, cfg.smoothingStrength)
+        val lpX = MotionFilter.lowPass(smoothX, targetX, cfg.smoothingStrength)
+        val lpY = MotionFilter.lowPass(smoothY, targetY, cfg.smoothingStrength)
+        smoothX = MotionFilter.stabilizeMotion(smoothX, lpX, cfg.motionStabilization)
+        smoothY = MotionFilter.stabilizeMotion(smoothY, lpY, cfg.motionStabilization)
 
         emitCursorReports(
             rawTriple = Triple(rawHoriz, rawVert, 0f),
@@ -532,12 +697,16 @@ class AirMouseEngine(
         val dirY = if (cfg.invertY) -1f else 1f
 
         val dpiScale = MotionFilter.dpiMultiplier(cfg.dpi)
-        val baseScale = 520f * dpiScale * cfg.overallSensitivity * cfg.gyroSensitivity * cfg.motionResponse * dt
-        val targetX = if (suppressCursorForTilt) 0f else MotionFilter.applySensitivityAndAcceleration(dzX * dirGyro * dirX, baseScale * cfg.horizontalSensitivity, cfg.cursorAcceleration)
-        val targetY = MotionFilter.applySensitivityAndAcceleration(dzY * dirGyro * dirY, baseScale * cfg.verticalSensitivity, cfg.cursorAcceleration)
+        val precScale = if (_precisionActive.value) cfg.precisionModeScale else 1.0f
+        val accel = if (cfg.smartAccelerationEnabled) cfg.cursorAcceleration else 0f
+        val baseScale = 520f * dpiScale * precScale * cfg.overallSensitivity * cfg.gyroSensitivity * cfg.motionResponse * dt
+        val targetX = if (suppressCursorForTilt) 0f else MotionFilter.applySensitivityAndAcceleration(dzX * dirGyro * dirX, baseScale * cfg.horizontalSensitivity, accel)
+        val targetY = MotionFilter.applySensitivityAndAcceleration(dzY * dirGyro * dirY, baseScale * cfg.verticalSensitivity, accel)
 
-        smoothX = MotionFilter.lowPass(smoothX, targetX, cfg.smoothingStrength * 0.75f)
-        smoothY = MotionFilter.lowPass(smoothY, targetY, cfg.smoothingStrength * 0.75f)
+        val lpX = MotionFilter.lowPass(smoothX, targetX, cfg.smoothingStrength * 0.75f)
+        val lpY = MotionFilter.lowPass(smoothY, targetY, cfg.smoothingStrength * 0.75f)
+        smoothX = MotionFilter.stabilizeMotion(smoothX, lpX, cfg.motionStabilization)
+        smoothY = MotionFilter.stabilizeMotion(smoothY, lpY, cfg.motionStabilization)
 
         emitCursorReports(
             rawTriple = Triple(wx, wy, wz),

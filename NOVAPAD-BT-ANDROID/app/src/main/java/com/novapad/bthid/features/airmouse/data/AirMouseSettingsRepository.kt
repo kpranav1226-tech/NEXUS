@@ -27,8 +27,16 @@ class AirMouseSettingsRepository(private val context: Context) {
 
         val DEAD_ZONE = floatPreferencesKey("dead_zone")
         val SMOOTHING = floatPreferencesKey("smoothing")
+        val MOTION_STAB = floatPreferencesKey("motion_stab")
+        val SMART_ACCEL = booleanPreferencesKey("smart_accel")
         val DRIFT_SUPPRESSION = booleanPreferencesKey("drift_suppression")
         val MOTION_RESPONSE = floatPreferencesKey("motion_response")
+        val PRECISION_SCALE = floatPreferencesKey("precision_scale")
+        val DRAG_LOCK_TIMEOUT = intPreferencesKey("drag_lock_timeout")
+        val SCROLL_SENS = floatPreferencesKey("scroll_sens")
+        val NATURAL_SCROLL = booleanPreferencesKey("natural_scroll")
+        val ACTIVE_PROFILE = stringPreferencesKey("active_profile")
+        val PRESENTATION_MODE = booleanPreferencesKey("presentation_mode")
 
         val INVERT_X = booleanPreferencesKey("invert_x")
         val INVERT_Y = booleanPreferencesKey("invert_y")
@@ -115,8 +123,16 @@ class AirMouseSettingsRepository(private val context: Context) {
             autoStopInactivitySec = p[Keys.AUTO_STOP_INACTIVITY_SEC] ?: 0,
             deadZone = p[Keys.DEAD_ZONE] ?: 0.04f,
             smoothingStrength = p[Keys.SMOOTHING] ?: 0.45f,
+            motionStabilization = (p[Keys.MOTION_STAB] ?: 0.35f).coerceIn(0f, 0.8f),
+            smartAccelerationEnabled = p[Keys.SMART_ACCEL] ?: true,
             driftSuppression = p[Keys.DRIFT_SUPPRESSION] ?: true,
             motionResponse = p[Keys.MOTION_RESPONSE] ?: 1.0f,
+            precisionModeScale = (p[Keys.PRECISION_SCALE] ?: 0.35f).coerceIn(0.15f, 0.75f),
+            dragLockTimeoutSec = (p[Keys.DRAG_LOCK_TIMEOUT] ?: 15).coerceIn(5, 60),
+            scrollSensitivity = (p[Keys.SCROLL_SENS] ?: 1.0f).coerceIn(0.4f, 2.5f),
+            naturalScrolling = p[Keys.NATURAL_SCROLL] ?: false,
+            activeProfile = runCatching { AirMouseProfileId.valueOf(p[Keys.ACTIVE_PROFILE] ?: AirMouseProfileId.PRODUCTIVITY.name) }.getOrDefault(AirMouseProfileId.PRODUCTIVITY),
+            presentationModeEnabled = p[Keys.PRESENTATION_MODE] ?: false,
             invertX = p[Keys.INVERT_X] ?: false,
             invertY = p[Keys.INVERT_Y] ?: false,
             reverseTiltDirection = p[Keys.REVERSE_TILT] ?: false,
@@ -185,8 +201,16 @@ class AirMouseSettingsRepository(private val context: Context) {
                 autoStopInactivitySec = prefs[Keys.AUTO_STOP_INACTIVITY_SEC] ?: 0,
                 deadZone = prefs[Keys.DEAD_ZONE] ?: 0.04f,
                 smoothingStrength = prefs[Keys.SMOOTHING] ?: 0.45f,
+                motionStabilization = (prefs[Keys.MOTION_STAB] ?: 0.35f).coerceIn(0f, 0.8f),
+                smartAccelerationEnabled = prefs[Keys.SMART_ACCEL] ?: true,
                 driftSuppression = prefs[Keys.DRIFT_SUPPRESSION] ?: true,
                 motionResponse = prefs[Keys.MOTION_RESPONSE] ?: 1.0f,
+                precisionModeScale = (prefs[Keys.PRECISION_SCALE] ?: 0.35f).coerceIn(0.15f, 0.75f),
+                dragLockTimeoutSec = (prefs[Keys.DRAG_LOCK_TIMEOUT] ?: 15).coerceIn(5, 60),
+                scrollSensitivity = (prefs[Keys.SCROLL_SENS] ?: 1.0f).coerceIn(0.4f, 2.5f),
+                naturalScrolling = prefs[Keys.NATURAL_SCROLL] ?: false,
+                activeProfile = runCatching { AirMouseProfileId.valueOf(prefs[Keys.ACTIVE_PROFILE] ?: AirMouseProfileId.PRODUCTIVITY.name) }.getOrDefault(AirMouseProfileId.PRODUCTIVITY),
+                presentationModeEnabled = prefs[Keys.PRESENTATION_MODE] ?: false,
                 invertX = prefs[Keys.INVERT_X] ?: false,
                 invertY = prefs[Keys.INVERT_Y] ?: false,
                 reverseTiltDirection = prefs[Keys.REVERSE_TILT] ?: false,
@@ -228,8 +252,16 @@ class AirMouseSettingsRepository(private val context: Context) {
             prefs[Keys.AUTO_STOP_INACTIVITY_SEC] = next.autoStopInactivitySec
             prefs[Keys.DEAD_ZONE] = next.deadZone
             prefs[Keys.SMOOTHING] = next.smoothingStrength
+            prefs[Keys.MOTION_STAB] = next.motionStabilization
+            prefs[Keys.SMART_ACCEL] = next.smartAccelerationEnabled
             prefs[Keys.DRIFT_SUPPRESSION] = next.driftSuppression
             prefs[Keys.MOTION_RESPONSE] = next.motionResponse
+            prefs[Keys.PRECISION_SCALE] = next.precisionModeScale
+            prefs[Keys.DRAG_LOCK_TIMEOUT] = next.dragLockTimeoutSec
+            prefs[Keys.SCROLL_SENS] = next.scrollSensitivity
+            prefs[Keys.NATURAL_SCROLL] = next.naturalScrolling
+            prefs[Keys.ACTIVE_PROFILE] = next.activeProfile.name
+            prefs[Keys.PRESENTATION_MODE] = next.presentationModeEnabled
             prefs[Keys.INVERT_X] = next.invertX
             prefs[Keys.INVERT_Y] = next.invertY
             prefs[Keys.REVERSE_TILT] = next.reverseTiltDirection

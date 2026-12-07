@@ -14,7 +14,19 @@ enum class VolumeButtonAction(val label: String, val mouseButtonIndex: Int?) {
     LEFT_CLICK("Left Click", 0),
     RIGHT_CLICK("Right Click", 1),
     MIDDLE_CLICK("Middle Click", 2),
+    SCROLL_UP("Scroll Up", null),
+    SCROLL_DOWN("Scroll Down", null),
+    NEXT_SLIDE("Next Slide", null),
+    PREV_SLIDE("Prev Slide", null),
     NONE("No Action", null)
+}
+
+enum class AirMouseProfileId(val title: String) {
+    PRODUCTIVITY("Productivity"),
+    PRECISION("Precision"),
+    GAMING("Gaming"),
+    PRESENTATION("Presentation"),
+    CUSTOM("Custom")
 }
 
 enum class SamplingRatePreset(val label: String, val delayUs: Int) {
@@ -114,11 +126,23 @@ data class AirMouseSettingsData(
     val screenLockEnabled: Boolean = false,
     val autoStopInactivitySec: Int = 0, // 0 = Off
 
-    // Motion Filtering
+    // Motion Filtering & Stabilization
     val deadZone: Float = 0.04f,
     val smoothingStrength: Float = 0.45f,
+    val motionStabilization: Float = 0.35f,
+    val smartAccelerationEnabled: Boolean = true,
     val driftSuppression: Boolean = true,
     val motionResponse: Float = 1.0f,
+
+    // Precision Mode & Drag Lock & Scroll
+    val precisionModeScale: Float = 0.35f,
+    val dragLockTimeoutSec: Int = 15,
+    val scrollSensitivity: Float = 1.0f,
+    val naturalScrolling: Boolean = false,
+
+    // Profiles & Presentation Mode
+    val activeProfile: AirMouseProfileId = AirMouseProfileId.PRODUCTIVITY,
+    val presentationModeEnabled: Boolean = false,
 
     // Axis
     val invertX: Boolean = false,

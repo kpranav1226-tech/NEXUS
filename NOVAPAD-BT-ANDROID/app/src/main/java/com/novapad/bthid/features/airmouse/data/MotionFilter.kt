@@ -114,6 +114,19 @@ object MotionFilter {
     }
 
     /**
+     * Adaptive motion stabilization: filters small hand tremor strongly while allowing
+     * fast intentional rotations to pass with minimal latency.
+     */
+    fun stabilizeMotion(previous: Float, current: Float, stabilization: Float): Float {
+        val stab = stabilization.coerceIn(0f, 0.85f)
+        if (stab <= 0.01f) return current
+        val delta = abs(current - previous)
+        // High delta -> lower effective smoothing so fast swings stay snappy
+        val adaptive = (stab * (1f - (delta / 18f).coerceIn(0f, 0.75f))).coerceIn(0f, 0.85f)
+        return previous + (1f - adaptive) * (current - previous)
+    }
+
+    /**
      * Applies sensitivity, non-linear acceleration, and hard output clamping.
      */
     fun applySensitivityAndAcceleration(

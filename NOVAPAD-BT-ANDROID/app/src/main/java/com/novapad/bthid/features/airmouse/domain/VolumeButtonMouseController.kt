@@ -1,6 +1,7 @@
 package com.novapad.bthid.features.airmouse.domain
 
 import com.novapad.bthid.features.airmouse.data.AirMouseSettingsData
+import com.novapad.bthid.features.airmouse.data.VolumeButtonAction
 
 /**
  * Pure-Kotlin state machine for physical Volume Up / Volume Down mouse clicking & drag.
@@ -17,6 +18,7 @@ class VolumeButtonMouseController {
     sealed class Output {
         data class MouseButton(val buttonIndex: Int, val pressed: Boolean) : Output()
         data class ClickTap(val buttonIndex: Int) : Output()
+        data class SpecialAction(val action: VolumeButtonAction) : Output()
     }
 
     private val heldKeys = mutableSetOf<PhysicalKey>()
@@ -40,7 +42,8 @@ class VolumeButtonMouseController {
             PhysicalKey.VOLUME_UP -> settings.volumeUpAction
             PhysicalKey.VOLUME_DOWN -> settings.volumeDownAction
         }
-        val btnIdx = mapped.mouseButtonIndex ?: return false to emptyList()
+        if (mapped == VolumeButtonAction.NONE) return false to emptyList()
+        val btnIdx = mapped.mouseButtonIndex
 
         if (isCanceled || action == KeyActionType.UP) {
             heldKeys.remove(key)
@@ -56,6 +59,9 @@ class VolumeButtonMouseController {
         }
 
         heldKeys.add(key)
+        if (btnIdx == null) {
+            return true to listOf(Output.SpecialAction(mapped))
+        }
         return if (settings.volumeHoldToDrag) {
             heldButtons[key] = btnIdx
             true to listOf(Output.MouseButton(btnIdx, true))

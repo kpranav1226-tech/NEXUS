@@ -89,14 +89,32 @@ fun AirMouseSettingsScreen(
             update { it.copy(verticalSensitivity = v) }
         }
         AirSliderRow("Smoothing", "${(settings.smoothingStrength * 100).toInt()}%", settings.smoothingStrength, 0f..0.85f) { v ->
-            update { it.copy(smoothingStrength = v) }
+            update { it.copy(smoothingStrength = v, activeProfile = AirMouseProfileId.CUSTOM) }
+        }
+        AirSliderRow("Motion Stabilization", "${(settings.motionStabilization * 100).toInt()}%", settings.motionStabilization, 0f..0.8f) { v ->
+            update { it.copy(motionStabilization = v, activeProfile = AirMouseProfileId.CUSTOM) }
         }
         AirSliderRow("Dead Zone", String.format("%.3f", settings.deadZone), settings.deadZone, 0.005f..0.15f) { v ->
-            update { it.copy(deadZone = v) }
+            update { it.copy(deadZone = v, activeProfile = AirMouseProfileId.CUSTOM) }
+        }
+        AirToggleRow("Smart Acceleration", settings.smartAccelerationEnabled) { v ->
+            update { it.copy(smartAccelerationEnabled = v, activeProfile = AirMouseProfileId.CUSTOM) }
         }
         AirSliderRow("Cursor Acceleration", "${(settings.cursorAcceleration * 100).toInt()}%", settings.cursorAcceleration, 0f..1.2f) { v ->
-            update { it.copy(cursorAcceleration = v) }
+            update { it.copy(cursorAcceleration = v, activeProfile = AirMouseProfileId.CUSTOM) }
         }
+        AirSliderRow("Precision Mode Speed", "${(settings.precisionModeScale * 100).toInt()}%", settings.precisionModeScale, 0.15f..0.75f) { v ->
+            update { it.copy(precisionModeScale = v) }
+        }
+        AirSliderRow("Drag Lock Timeout", "${settings.dragLockTimeoutSec}s", settings.dragLockTimeoutSec.toFloat(), 5f..60f) { v ->
+            update { it.copy(dragLockTimeoutSec = v.toInt()) }
+        }
+        AirSliderRow("Scroll Sensitivity", "${String.format("%.2f", settings.scrollSensitivity)}x", settings.scrollSensitivity, 0.4f..2.5f) { v ->
+            update { it.copy(scrollSensitivity = v) }
+        }
+        AirToggleRow("Natural Scrolling", settings.naturalScrolling) { v -> update { it.copy(naturalScrolling = v) } }
+        AirToggleRow("Presentation Mode", settings.presentationModeEnabled) { v -> update { it.copy(presentationModeEnabled = v) } }
+        AirToggleRow("Battery-Saving Mode (33Hz)", settings.batterySavingMode) { v -> update { it.copy(batterySavingMode = v) } }
         AirToggleRow("Invert X Axis", settings.invertX) { v -> update { it.copy(invertX = v) } }
         AirToggleRow("Invert Y Axis", settings.invertY) { v -> update { it.copy(invertY = v) } }
 
@@ -291,25 +309,28 @@ private fun VolumeActionSelector(title: String, selected: VolumeButtonAction, on
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(title, color = NexusTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            VolumeButtonAction.entries.forEach { act ->
-                val isSel = act == selected
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSel) NexusPrimary.copy(alpha = 0.2f) else NexusSurface)
-                        .border(1.dp, if (isSel) NexusPrimary else NexusBorder, RoundedCornerShape(8.dp))
-                        .clickable { onSelect(act) }
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = act.label.replace(" Click", ""),
-                        color = if (isSel) NexusPrimary else NexusTextSecondary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+        VolumeButtonAction.entries.chunked(4).forEach { row ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { act ->
+                    val isSel = act == selected
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isSel) NexusPrimary.copy(alpha = 0.2f) else NexusSurface)
+                            .border(1.dp, if (isSel) NexusPrimary else NexusBorder, RoundedCornerShape(8.dp))
+                            .clickable { onSelect(act) }
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = act.label.replace(" Click", ""),
+                            color = if (isSel) NexusPrimary else NexusTextSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
