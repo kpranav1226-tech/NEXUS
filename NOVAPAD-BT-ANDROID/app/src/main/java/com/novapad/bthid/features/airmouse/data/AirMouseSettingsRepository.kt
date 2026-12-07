@@ -18,6 +18,7 @@ class AirMouseSettingsRepository(private val context: Context) {
         val HAPTIC_ENABLED = booleanPreferencesKey("haptic_enabled")
 
         val OVERALL_SENS = floatPreferencesKey("overall_sens")
+        val DPI = intPreferencesKey("effective_dpi")
         val HORIZ_SENS = floatPreferencesKey("horiz_sens")
         val VERT_SENS = floatPreferencesKey("vert_sens")
         val TILT_SENS = floatPreferencesKey("tilt_sens")
@@ -38,39 +39,71 @@ class AirMouseSettingsRepository(private val context: Context) {
         val BATTERY_SAVER = booleanPreferencesKey("battery_saver")
         val AUTO_STOP_DISCONNECT = booleanPreferencesKey("auto_stop_disconnect")
 
+        val TILT_CLICK_ENABLED = booleanPreferencesKey("tilt_click_enabled")
+        val LEFT_TILT_DEG = floatPreferencesKey("left_tilt_deg")
+        val RIGHT_TILT_DEG = floatPreferencesKey("right_tilt_deg")
+        val NEUTRAL_REARM_DEG = floatPreferencesKey("neutral_rearm_deg")
+        val TILT_HOLD_MS = longPreferencesKey("tilt_hold_ms")
+        val LEFT_TILT_ACTION = stringPreferencesKey("left_tilt_action")
+        val RIGHT_TILT_ACTION = stringPreferencesKey("right_tilt_action")
+        val TILT_CLICK_HAPTIC = booleanPreferencesKey("tilt_click_haptic")
+        val SCREEN_LOCK_ENABLED = booleanPreferencesKey("screen_lock_enabled")
+        val AUTO_STOP_INACTIVITY_SEC = intPreferencesKey("auto_stop_inactivity_sec")
+
         // Separate Tilt & Gyro calibration references
         val TILT_CALIBRATED = booleanPreferencesKey("tilt_calibrated")
         val TILT_QW = floatPreferencesKey("tilt_qw")
         val TILT_QX = floatPreferencesKey("tilt_qx")
         val TILT_QY = floatPreferencesKey("tilt_qy")
         val TILT_QZ = floatPreferencesKey("tilt_qz")
+        val TILT_CAL_TIME = longPreferencesKey("tilt_cal_time")
 
         val GYRO_CALIBRATED = booleanPreferencesKey("gyro_calibrated")
         val GYRO_BX = floatPreferencesKey("gyro_bx")
         val GYRO_BY = floatPreferencesKey("gyro_by")
         val GYRO_BZ = floatPreferencesKey("gyro_bz")
+        val GYRO_CAL_TIME = longPreferencesKey("gyro_cal_time")
     }
 
     val settingsFlow: Flow<AirMouseSettingsData> = context.airMouseDataStore.data.map { p ->
         val mode = runCatching {
-            AirMouseMode.valueOf(p[Keys.DEFAULT_MODE] ?: AirMouseMode.HYBRID.name)
-        }.getOrDefault(AirMouseMode.HYBRID)
+            AirMouseMode.valueOf(p[Keys.DEFAULT_MODE] ?: AirMouseMode.GYRO.name)
+        }.getOrDefault(AirMouseMode.GYRO)
 
         val rate = runCatching {
             SamplingRatePreset.valueOf(p[Keys.SAMPLING_RATE] ?: SamplingRatePreset.BALANCED.name)
         }.getOrDefault(SamplingRatePreset.BALANCED)
+
+        val leftAction = runCatching {
+            TiltClickAction.valueOf(p[Keys.LEFT_TILT_ACTION] ?: TiltClickAction.LEFT_CLICK.name)
+        }.getOrDefault(TiltClickAction.LEFT_CLICK)
+
+        val rightAction = runCatching {
+            TiltClickAction.valueOf(p[Keys.RIGHT_TILT_ACTION] ?: TiltClickAction.RIGHT_CLICK.name)
+        }.getOrDefault(TiltClickAction.RIGHT_CLICK)
 
         AirMouseSettingsData(
             airMouseEnabled = p[Keys.AIR_MOUSE_ENABLED] ?: true,
             defaultMode = mode,
             autoRecenterOnStart = p[Keys.AUTO_RECENTER] ?: true,
             hapticEnabled = p[Keys.HAPTIC_ENABLED] ?: true,
+            dpi = (p[Keys.DPI] ?: 1200).coerceIn(400, 3200),
             overallSensitivity = p[Keys.OVERALL_SENS] ?: 1.0f,
             horizontalSensitivity = p[Keys.HORIZ_SENS] ?: 1.0f,
             verticalSensitivity = p[Keys.VERT_SENS] ?: 1.0f,
             tiltSensitivity = p[Keys.TILT_SENS] ?: 1.15f,
             gyroSensitivity = p[Keys.GYRO_SENS] ?: 1.25f,
             cursorAcceleration = p[Keys.CURSOR_ACCEL] ?: 0.35f,
+            tiltClickEnabled = p[Keys.TILT_CLICK_ENABLED] ?: true,
+            leftTiltThresholdDeg = p[Keys.LEFT_TILT_DEG] ?: 70f,
+            rightTiltThresholdDeg = p[Keys.RIGHT_TILT_DEG] ?: 70f,
+            neutralRearmDeg = p[Keys.NEUTRAL_REARM_DEG] ?: 15f,
+            tiltHoldDurationMs = p[Keys.TILT_HOLD_MS] ?: 240L,
+            leftTiltAction = leftAction,
+            rightTiltAction = rightAction,
+            tiltClickHaptic = p[Keys.TILT_CLICK_HAPTIC] ?: true,
+            screenLockEnabled = p[Keys.SCREEN_LOCK_ENABLED] ?: false,
+            autoStopInactivitySec = p[Keys.AUTO_STOP_INACTIVITY_SEC] ?: 0,
             deadZone = p[Keys.DEAD_ZONE] ?: 0.04f,
             smoothingStrength = p[Keys.SMOOTHING] ?: 0.45f,
             driftSuppression = p[Keys.DRIFT_SUPPRESSION] ?: true,
@@ -93,7 +126,8 @@ class AirMouseSettingsRepository(private val context: Context) {
                 x = p[Keys.TILT_QX] ?: 0f,
                 y = p[Keys.TILT_QY] ?: 0f,
                 z = p[Keys.TILT_QZ] ?: 0f
-            )
+            ),
+            lastCalibratedAtMs = p[Keys.TILT_CAL_TIME] ?: 0L
         )
     }
 
@@ -102,7 +136,8 @@ class AirMouseSettingsRepository(private val context: Context) {
             isCalibrated = p[Keys.GYRO_CALIBRATED] ?: false,
             biasX = p[Keys.GYRO_BX] ?: 0f,
             biasY = p[Keys.GYRO_BY] ?: 0f,
-            biasZ = p[Keys.GYRO_BZ] ?: 0f
+            biasZ = p[Keys.GYRO_BZ] ?: 0f,
+            lastCalibratedAtMs = p[Keys.GYRO_CAL_TIME] ?: 0L
         )
     }
 
@@ -110,15 +145,26 @@ class AirMouseSettingsRepository(private val context: Context) {
         context.airMouseDataStore.edit { prefs ->
             val current = AirMouseSettingsData(
                 airMouseEnabled = prefs[Keys.AIR_MOUSE_ENABLED] ?: true,
-                defaultMode = runCatching { AirMouseMode.valueOf(prefs[Keys.DEFAULT_MODE] ?: AirMouseMode.HYBRID.name) }.getOrDefault(AirMouseMode.HYBRID),
+                defaultMode = runCatching { AirMouseMode.valueOf(prefs[Keys.DEFAULT_MODE] ?: AirMouseMode.GYRO.name) }.getOrDefault(AirMouseMode.GYRO),
                 autoRecenterOnStart = prefs[Keys.AUTO_RECENTER] ?: true,
                 hapticEnabled = prefs[Keys.HAPTIC_ENABLED] ?: true,
+                dpi = (prefs[Keys.DPI] ?: 1200).coerceIn(400, 3200),
                 overallSensitivity = prefs[Keys.OVERALL_SENS] ?: 1.0f,
                 horizontalSensitivity = prefs[Keys.HORIZ_SENS] ?: 1.0f,
                 verticalSensitivity = prefs[Keys.VERT_SENS] ?: 1.0f,
                 tiltSensitivity = prefs[Keys.TILT_SENS] ?: 1.15f,
                 gyroSensitivity = prefs[Keys.GYRO_SENS] ?: 1.25f,
                 cursorAcceleration = prefs[Keys.CURSOR_ACCEL] ?: 0.35f,
+                tiltClickEnabled = prefs[Keys.TILT_CLICK_ENABLED] ?: true,
+                leftTiltThresholdDeg = prefs[Keys.LEFT_TILT_DEG] ?: 70f,
+                rightTiltThresholdDeg = prefs[Keys.RIGHT_TILT_DEG] ?: 70f,
+                neutralRearmDeg = prefs[Keys.NEUTRAL_REARM_DEG] ?: 15f,
+                tiltHoldDurationMs = prefs[Keys.TILT_HOLD_MS] ?: 240L,
+                leftTiltAction = runCatching { TiltClickAction.valueOf(prefs[Keys.LEFT_TILT_ACTION] ?: TiltClickAction.LEFT_CLICK.name) }.getOrDefault(TiltClickAction.LEFT_CLICK),
+                rightTiltAction = runCatching { TiltClickAction.valueOf(prefs[Keys.RIGHT_TILT_ACTION] ?: TiltClickAction.RIGHT_CLICK.name) }.getOrDefault(TiltClickAction.RIGHT_CLICK),
+                tiltClickHaptic = prefs[Keys.TILT_CLICK_HAPTIC] ?: true,
+                screenLockEnabled = prefs[Keys.SCREEN_LOCK_ENABLED] ?: false,
+                autoStopInactivitySec = prefs[Keys.AUTO_STOP_INACTIVITY_SEC] ?: 0,
                 deadZone = prefs[Keys.DEAD_ZONE] ?: 0.04f,
                 smoothingStrength = prefs[Keys.SMOOTHING] ?: 0.45f,
                 driftSuppression = prefs[Keys.DRIFT_SUPPRESSION] ?: true,
@@ -136,12 +182,23 @@ class AirMouseSettingsRepository(private val context: Context) {
             prefs[Keys.DEFAULT_MODE] = next.defaultMode.name
             prefs[Keys.AUTO_RECENTER] = next.autoRecenterOnStart
             prefs[Keys.HAPTIC_ENABLED] = next.hapticEnabled
+            prefs[Keys.DPI] = next.dpi.coerceIn(400, 3200)
             prefs[Keys.OVERALL_SENS] = next.overallSensitivity
             prefs[Keys.HORIZ_SENS] = next.horizontalSensitivity
             prefs[Keys.VERT_SENS] = next.verticalSensitivity
             prefs[Keys.TILT_SENS] = next.tiltSensitivity
             prefs[Keys.GYRO_SENS] = next.gyroSensitivity
             prefs[Keys.CURSOR_ACCEL] = next.cursorAcceleration
+            prefs[Keys.TILT_CLICK_ENABLED] = next.tiltClickEnabled
+            prefs[Keys.LEFT_TILT_DEG] = next.leftTiltThresholdDeg
+            prefs[Keys.RIGHT_TILT_DEG] = next.rightTiltThresholdDeg
+            prefs[Keys.NEUTRAL_REARM_DEG] = next.neutralRearmDeg
+            prefs[Keys.TILT_HOLD_MS] = next.tiltHoldDurationMs
+            prefs[Keys.LEFT_TILT_ACTION] = next.leftTiltAction.name
+            prefs[Keys.RIGHT_TILT_ACTION] = next.rightTiltAction.name
+            prefs[Keys.TILT_CLICK_HAPTIC] = next.tiltClickHaptic
+            prefs[Keys.SCREEN_LOCK_ENABLED] = next.screenLockEnabled
+            prefs[Keys.AUTO_STOP_INACTIVITY_SEC] = next.autoStopInactivitySec
             prefs[Keys.DEAD_ZONE] = next.deadZone
             prefs[Keys.SMOOTHING] = next.smoothingStrength
             prefs[Keys.DRIFT_SUPPRESSION] = next.driftSuppression
@@ -163,6 +220,7 @@ class AirMouseSettingsRepository(private val context: Context) {
             p[Keys.TILT_QX] = calibration.neutralQuaternion.x
             p[Keys.TILT_QY] = calibration.neutralQuaternion.y
             p[Keys.TILT_QZ] = calibration.neutralQuaternion.z
+            p[Keys.TILT_CAL_TIME] = calibration.lastCalibratedAtMs
         }
     }
 
@@ -172,6 +230,7 @@ class AirMouseSettingsRepository(private val context: Context) {
             p[Keys.GYRO_BX] = calibration.biasX
             p[Keys.GYRO_BY] = calibration.biasY
             p[Keys.GYRO_BZ] = calibration.biasZ
+            p[Keys.GYRO_CAL_TIME] = calibration.lastCalibratedAtMs
         }
     }
 }

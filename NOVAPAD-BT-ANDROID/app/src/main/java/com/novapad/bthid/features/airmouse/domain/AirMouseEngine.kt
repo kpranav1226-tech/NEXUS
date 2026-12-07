@@ -24,7 +24,11 @@ class AirMouseEngine(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val sensorManager = MotionSensorManager(context.applicationContext)
     private val mapper = CursorMovementMapper()
+    private val tiltDetector = TiltClickGestureDetector()
     val calibrationManager = MotionCalibrationManager(settingsRepo)
+
+    private val _tiltClickEvents = MutableSharedFlow<TiltClickAction>(extraBufferCapacity = 8)
+    val tiltClickEvents: SharedFlow<TiltClickAction> = _tiltClickEvents.asSharedFlow()
 
     private val _settings = MutableStateFlow(AirMouseSettingsData())
     val settings: StateFlow<AirMouseSettingsData> = _settings.asStateFlow()
@@ -59,6 +63,8 @@ class AirMouseEngine(
     private var dynamicGyroBiasY = 0f
     private var dynamicGyroBiasZ = 0f
     private var isCalibratingMode = false
+    @Volatile private var suppressCursorForTilt = false
+    @Volatile private var lastMovementTimeMs = 0L
 
     init {
         scope.launch {
@@ -117,6 +123,9 @@ class AirMouseEngine(
         hidController.acquireMouseSource(MouseInputSource.AIR_MOUSE)
 
         mapper.reset()
+        tiltDetector.reset()
+        suppressCursorForTilt = false
+        lastMovementTimeMs = System.currentTimeMillis()
         smoothX = 0f
         smoothY = 0f
         lastGyroTsNs = 0L
@@ -159,6 +168,8 @@ class AirMouseEngine(
     fun stop() {
         sensorManager.stop()
         mapper.reset()
+        tiltDetector.reset()
+        suppressCursorForTilt = false
         smoothX = 0f
         smoothY = 0f
         lastGyroTsNs = 0L
@@ -172,7 +183,8 @@ class AirMouseEngine(
                 filteredDeltaY = 0f,
                 lastReportDx = 0,
                 lastReportDy = 0,
-                isStationary = true
+                isStationary = true,
+                tiltGestureState = TiltGestureState.NEUTRAL
             )
         }
     }
@@ -180,8 +192,35 @@ class AirMouseEngine(
     fun recenter() {
         sessionNeutralQuat = latestQuat
         mapper.reset()
+        tiltDetector.reset()
+        suppressCursorForTilt = false
         smoothX = 0f
         smoothY = 0f
+    }
+
+    fun testTiltClickAction(action: TiltClickAction) {
+        triggerClickAction(action)
+    }
+
+    fun resetCalibration() {
+        sessionNeutralQuat = null
+        scope.launch {
+            settingsRepo.saveTiltCalibration(TiltCalibrationData())
+            settingsRepo.saveGyroCalibration(GyroCalibrationData())
+        }
+    }
+
+    private fun triggerClickAction(action: TiltClickAction) {
+        val btn = action.mouseButtonIndex ?: return
+        hidController.setProfileMode(HidProfileMode.COMBO)
+        hidController.acquireMouseSource(MouseInputSource.AIR_MOUSE)
+        scope.launch {
+            hidController.setMouseButton(btn, true)
+            delay(45L)
+            hidController.setMouseButton(btn, false)
+        }
+        _tiltClickEvents.tryEmit(action)
+        updateDiag { it.copy(lastTiltClickLabel = action.label) }
     }
 
     fun setMouseButton(buttonIndex: Int, pressed: Boolean) {
@@ -217,6 +256,38 @@ class AirMouseEngine(
                 if (isCalibratingMode) {
                     handleCalibrationSample(q, latestGyro)
                 }
+                val activeNeutral = sessionNeutralQuat ?: _tiltCal.value.neutralQuaternion
+                val qRel = MotionFilter.relativeRotation(q, activeNeutral)
+                val (rollDeg, pitchDeg) = MotionFilter.extractRollPitchDegrees(qRel)
+
+                if (_runState.value == AirMouseRunState.RUNNING) {
+                    val cfg = _settings.value
+                    val gestureRes = tiltDetector.update(
+                        rollDeg = rollDeg,
+                        nowMs = System.currentTimeMillis(),
+                        enabled = cfg.tiltClickEnabled,
+                        leftThresholdDeg = cfg.leftTiltThresholdDeg,
+                        rightThresholdDeg = cfg.rightTiltThresholdDeg,
+                        neutralRearmDeg = cfg.neutralRearmDeg,
+                        holdDurationMs = cfg.tiltHoldDurationMs
+                    )
+                    suppressCursorForTilt = gestureRes.suppressCursor
+                    if (gestureRes.triggeredSide == TiltClickGestureDetector.TiltSide.LEFT) {
+                        triggerClickAction(cfg.leftTiltAction)
+                    } else if (gestureRes.triggeredSide == TiltClickGestureDetector.TiltSide.RIGHT) {
+                        triggerClickAction(cfg.rightTiltAction)
+                    }
+                    updateDiag {
+                        it.copy(
+                            rollDeg = rollDeg,
+                            pitchDeg = pitchDeg,
+                            tiltGestureState = gestureRes.state
+                        )
+                    }
+                } else {
+                    updateDiag { it.copy(rollDeg = rollDeg, pitchDeg = pitchDeg) }
+                }
+
                 if (_runState.value != AirMouseRunState.RUNNING) return
                 val mode = _activeMode.value
                 if (mode == AirMouseMode.TILT || (mode == AirMouseMode.HYBRID && !sensorManager.availability.hasGyroscope)) {
@@ -286,8 +357,9 @@ class AirMouseEngine(
         val dirX = if (cfg.invertX) -1f else 1f
         val dirY = if (cfg.invertY) -1f else 1f
 
-        val baseScale = 68f * cfg.overallSensitivity * cfg.tiltSensitivity * cfg.motionResponse * dt * 60f
-        val targetX = MotionFilter.applySensitivityAndAcceleration(dzX * dirTilt * dirX, baseScale * cfg.horizontalSensitivity, cfg.cursorAcceleration)
+        val dpiScale = MotionFilter.dpiMultiplier(cfg.dpi)
+        val baseScale = 68f * dpiScale * cfg.overallSensitivity * cfg.tiltSensitivity * cfg.motionResponse * dt * 60f
+        val targetX = if (suppressCursorForTilt) 0f else MotionFilter.applySensitivityAndAcceleration(dzX * dirTilt * dirX, baseScale * cfg.horizontalSensitivity, cfg.cursorAcceleration)
         val targetY = MotionFilter.applySensitivityAndAcceleration(dzY * dirTilt * dirY, baseScale * cfg.verticalSensitivity, cfg.cursorAcceleration)
 
         smoothX = MotionFilter.lowPass(smoothX, targetX, cfg.smoothingStrength)
@@ -335,8 +407,9 @@ class AirMouseEngine(
         val dirX = if (cfg.invertX) -1f else 1f
         val dirY = if (cfg.invertY) -1f else 1f
 
-        val baseScale = 520f * cfg.overallSensitivity * cfg.gyroSensitivity * cfg.motionResponse * dt
-        val targetX = MotionFilter.applySensitivityAndAcceleration(dzX * dirGyro * dirX, baseScale * cfg.horizontalSensitivity, cfg.cursorAcceleration)
+        val dpiScale = MotionFilter.dpiMultiplier(cfg.dpi)
+        val baseScale = 520f * dpiScale * cfg.overallSensitivity * cfg.gyroSensitivity * cfg.motionResponse * dt
+        val targetX = if (suppressCursorForTilt) 0f else MotionFilter.applySensitivityAndAcceleration(dzX * dirGyro * dirX, baseScale * cfg.horizontalSensitivity, cfg.cursorAcceleration)
         val targetY = MotionFilter.applySensitivityAndAcceleration(dzY * dirGyro * dirY, baseScale * cfg.verticalSensitivity, cfg.cursorAcceleration)
 
         smoothX = MotionFilter.lowPass(smoothX, targetX, cfg.smoothingStrength * 0.75f)
@@ -356,6 +429,16 @@ class AirMouseEngine(
         accuracy: Int,
         stationary: Boolean
     ) {
+        if (stationary) {
+            val timeoutSec = _settings.value.autoStopInactivitySec
+            if (timeoutSec > 0 && lastMovementTimeMs > 0L && (System.currentTimeMillis() - lastMovementTimeMs) >= timeoutSec * 1000L) {
+                scope.launch { stop() }
+                return
+            }
+        } else {
+            lastMovementTimeMs = System.currentTimeMillis()
+        }
+
         val reports = if (stationary) {
             smoothX = 0f
             smoothY = 0f

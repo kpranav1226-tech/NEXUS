@@ -107,9 +107,10 @@ class MotionCalibrationManager(
 
         if (count < TARGET_SAMPLES) return null
 
+        val now = System.currentTimeMillis()
         val tiltCal = if (calibratingTilt && quatSamples.isNotEmpty()) {
             val avg = averageQuaternions(quatSamples)
-            TiltCalibrationData(isCalibrated = true, neutralQuaternion = avg)
+            TiltCalibrationData(isCalibrated = true, neutralQuaternion = avg, lastCalibratedAtMs = now)
         } else null
 
         val gyroCal = if (calibratingGyro && gyroSamples.isNotEmpty()) {
@@ -117,7 +118,7 @@ class MotionCalibrationManager(
             val bx = gyroSamples.sumOf { it.first.toDouble() }.toFloat() / n
             val by = gyroSamples.sumOf { it.second.toDouble() }.toFloat() / n
             val bz = gyroSamples.sumOf { it.third.toDouble() }.toFloat() / n
-            GyroCalibrationData(isCalibrated = true, biasX = bx, biasY = by, biasZ = bz)
+            GyroCalibrationData(isCalibrated = true, biasX = bx, biasY = by, biasZ = bz, lastCalibratedAtMs = now)
         } else null
 
         quatSamples.clear()

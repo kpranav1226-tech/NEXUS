@@ -1,5 +1,6 @@
 package com.novapad.bthid.features.airmouse.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,20 +18,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.novapad.bthid.features.airmouse.data.AirMouseMode
-import com.novapad.bthid.features.airmouse.data.AirMouseSettingsData
-import com.novapad.bthid.features.airmouse.data.SamplingRatePreset
+import com.novapad.bthid.features.airmouse.data.*
 import com.novapad.bthid.features.airmouse.domain.AirMouseEngine
 import com.novapad.bthid.ui.theme.*
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun AirMouseSettingsScreen(
     engine: AirMouseEngine,
+    onOpenCalibration: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val settings by engine.settings.collectAsState()
+    val tiltCal by engine.tiltCalibration.collectAsState()
+    val gyroCal by engine.gyroCalibration.collectAsState()
 
     fun update(block: (AirMouseSettingsData) -> AirMouseSettingsData) {
         scope.launch { engine.settingsRepo.updateSettings(block) }
@@ -42,7 +47,7 @@ fun AirMouseSettingsScreen(
             .background(NexusBackground)
             .padding(16.dp)
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
@@ -51,33 +56,10 @@ fun AirMouseSettingsScreen(
             Text("Air Mouse Settings", color = NexusTextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
 
-        SectionLabel("GENERAL")
-        AirToggleRow("Enable Air Mouse", settings.airMouseEnabled) { v -> update { it.copy(airMouseEnabled = v) } }
-        AirToggleRow("Auto-Recenter on Start", settings.autoRecenterOnStart) { v -> update { it.copy(autoRecenterOnStart = v) } }
-        AirToggleRow("Haptic Click Feedback", settings.hapticEnabled) { v -> update { it.copy(hapticEnabled = v) } }
-
-        Text("Default Operating Mode", color = NexusTextSecondary, fontSize = 12.sp)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            AirMouseMode.entries.forEach { m ->
-                val selected = settings.defaultMode == m
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) NexusPrimary.copy(alpha = 0.2f) else NexusCard)
-                        .border(1.dp, if (selected) NexusPrimary else NexusBorder, RoundedCornerShape(10.dp))
-                        .clickable { update { it.copy(defaultMode = m) } }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(m.title.replace(" Control", ""), color = if (selected) NexusPrimary else NexusTextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        SectionLabel("SENSITIVITY & ACCELERATION")
-        AirSliderRow("Overall Sensitivity", "${String.format("%.2f", settings.overallSensitivity)}x", settings.overallSensitivity, 0.3f..2.5f) { v ->
-            update { it.copy(overallSensitivity = v) }
+        // ── Cursor & Motion ───────────────────────────────────────────────
+        SectionLabel("CURSOR & MOTION")
+        AirSliderRow("Effective DPI (Cursor Speed)", "${settings.dpi} DPI", settings.dpi.toFloat(), 400f..3200f) { v ->
+            update { it.copy(dpi = (v / 50f).toInt() * 50) }
         }
         AirSliderRow("Horizontal Sensitivity", "${String.format("%.2f", settings.horizontalSensitivity)}x", settings.horizontalSensitivity, 0.3f..2.5f) { v ->
             update { it.copy(horizontalSensitivity = v) }
@@ -85,54 +67,160 @@ fun AirMouseSettingsScreen(
         AirSliderRow("Vertical Sensitivity", "${String.format("%.2f", settings.verticalSensitivity)}x", settings.verticalSensitivity, 0.3f..2.5f) { v ->
             update { it.copy(verticalSensitivity = v) }
         }
-        AirSliderRow("Tilt Sensitivity", "${String.format("%.2f", settings.tiltSensitivity)}x", settings.tiltSensitivity, 0.3f..2.5f) { v ->
-            update { it.copy(tiltSensitivity = v) }
+        AirSliderRow("Smoothing", "${(settings.smoothingStrength * 100).toInt()}%", settings.smoothingStrength, 0f..0.85f) { v ->
+            update { it.copy(smoothingStrength = v) }
         }
-        AirSliderRow("Gyroscope Sensitivity", "${String.format("%.2f", settings.gyroSensitivity)}x", settings.gyroSensitivity, 0.3f..2.5f) { v ->
-            update { it.copy(gyroSensitivity = v) }
+        AirSliderRow("Dead Zone", String.format("%.3f", settings.deadZone), settings.deadZone, 0.005f..0.15f) { v ->
+            update { it.copy(deadZone = v) }
         }
         AirSliderRow("Cursor Acceleration", "${(settings.cursorAcceleration * 100).toInt()}%", settings.cursorAcceleration, 0f..1.2f) { v ->
             update { it.copy(cursorAcceleration = v) }
         }
-
-        SectionLabel("MOTION FILTERING")
-        AirSliderRow("Dead-Zone Size", String.format("%.3f", settings.deadZone), settings.deadZone, 0.005f..0.15f) { v ->
-            update { it.copy(deadZone = v) }
-        }
-        AirSliderRow("Smoothing Strength", "${(settings.smoothingStrength * 100).toInt()}%", settings.smoothingStrength, 0f..0.85f) { v ->
-            update { it.copy(smoothingStrength = v) }
-        }
-        AirSliderRow("Motion Response", "${String.format("%.2f", settings.motionResponse)}x", settings.motionResponse, 0.5f..2.0f) { v ->
-            update { it.copy(motionResponse = v) }
-        }
-        AirToggleRow("Gyro Drift Suppression", settings.driftSuppression) { v -> update { it.copy(driftSuppression = v) } }
-
-        SectionLabel("AXIS & DIRECTION")
         AirToggleRow("Invert X Axis", settings.invertX) { v -> update { it.copy(invertX = v) } }
         AirToggleRow("Invert Y Axis", settings.invertY) { v -> update { it.copy(invertY = v) } }
-        AirToggleRow("Reverse Tilt Direction", settings.reverseTiltDirection) { v -> update { it.copy(reverseTiltDirection = v) } }
-        AirToggleRow("Reverse Gyroscope Direction", settings.reverseGyroDirection) { v -> update { it.copy(reverseGyroDirection = v) } }
 
-        SectionLabel("POWER & RELIABILITY")
-        Text("Sensor Sampling Rate", color = NexusTextSecondary, fontSize = 12.sp)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SamplingRatePreset.entries.forEach { preset ->
-                val selected = settings.samplingRate == preset
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) NexusPrimary.copy(alpha = 0.16f) else NexusCard)
-                        .border(1.dp, if (selected) NexusPrimary else NexusBorder, RoundedCornerShape(10.dp))
-                        .clickable { update { it.copy(samplingRate = preset) } }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+        // ── Tilt Click ────────────────────────────────────────────────────
+        SectionLabel("TILT CLICK (GESTURE CLICK)")
+        AirToggleRow("Enable Tilt-to-Click", settings.tiltClickEnabled) { v -> update { it.copy(tiltClickEnabled = v) } }
+        AirSliderRow("Left Tilt Threshold", "${settings.leftTiltThresholdDeg.toInt()}°", settings.leftTiltThresholdDeg, 45f..85f) { v ->
+            update { it.copy(leftTiltThresholdDeg = v) }
+        }
+        AirSliderRow("Right Tilt Threshold", "${settings.rightTiltThresholdDeg.toInt()}°", settings.rightTiltThresholdDeg, 45f..85f) { v ->
+            update { it.copy(rightTiltThresholdDeg = v) }
+        }
+        AirSliderRow("Hold Duration", "${settings.tiltHoldDurationMs} ms", settings.tiltHoldDurationMs.toFloat(), 150f..450f) { v ->
+            update { it.copy(tiltHoldDurationMs = v.toLong()) }
+        }
+        TiltActionSelector("Left Tilt Action", settings.leftTiltAction) { act -> update { it.copy(leftTiltAction = act) } }
+        TiltActionSelector("Right Tilt Action", settings.rightTiltAction) { act -> update { it.copy(rightTiltAction = act) } }
+        AirToggleRow("Tilt Click Haptic Feedback", settings.tiltClickHaptic) { v -> update { it.copy(tiltClickHaptic = v) } }
+
+        // ── Screen & Safety ───────────────────────────────────────────────
+        SectionLabel("SCREEN & SAFETY")
+        AirToggleRow("Screen Lock (Touch Guard)", settings.screenLockEnabled) { v -> update { it.copy(screenLockEnabled = v) } }
+        AirToggleRow("Stop on Bluetooth Disconnect", settings.autoStopOnDisconnect) { v -> update { it.copy(autoStopOnDisconnect = v) } }
+        InactivitySelector(settings.autoStopInactivitySec) { sec -> update { it.copy(autoStopInactivitySec = sec) } }
+        OutlinedButton(
+            onClick = { engine.stop() },
+            modifier = Modifier.fillMaxWidth(),
+            border = BorderStroke(1.dp, NexusError),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Text("Emergency Stop Motion & Release Buttons", color = NexusError, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+
+        // ── Calibration ───────────────────────────────────────────────────
+        SectionLabel("CALIBRATION")
+        val lastCalMs = maxOf(tiltCal.lastCalibratedAtMs, gyroCal.lastCalibratedAtMs)
+        val lastCalText = if (lastCalMs > 0L) {
+            SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(lastCalMs))
+        } else "Never"
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(NexusCard)
+                .border(1.dp, NexusBorder, RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "Status: ${if (tiltCal.isCalibrated || gyroCal.isCalibrated) "Calibrated" else "Not Calibrated"}",
+                color = if (tiltCal.isCalibrated || gyroCal.isCalibrated) NexusPrimary else NexusWarning,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text("Last Calibration: $lastCalText", color = NexusTextSecondary, fontSize = 11.sp)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onOpenCalibration,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = NexusPrimary),
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text(preset.label, color = if (selected) NexusPrimary else NexusTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Calibrate", color = NexusBackground, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = { engine.resetCalibration() },
+                    modifier = Modifier.weight(1f),
+                    border = BorderStroke(1.dp, NexusBorder),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Reset", color = NexusTextPrimary, fontSize = 12.sp)
                 }
             }
         }
-        AirToggleRow("Battery-Saving Mode", settings.batterySavingMode) { v -> update { it.copy(batterySavingMode = v) } }
-        AirToggleRow("Auto-Stop on Bluetooth Disconnect", settings.autoStopOnDisconnect) { v -> update { it.copy(autoStopOnDisconnect = v) } }
+    }
+}
+
+@Composable
+private fun TiltActionSelector(title: String, selected: TiltClickAction, onSelect: (TiltClickAction) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(NexusCard)
+            .border(1.dp, NexusBorder, RoundedCornerShape(12.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(title, color = NexusTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TiltClickAction.entries.forEach { act ->
+                val isSel = act == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSel) NexusPrimary.copy(alpha = 0.2f) else NexusSurface)
+                        .border(1.dp, if (isSel) NexusPrimary else NexusBorder, RoundedCornerShape(8.dp))
+                        .clickable { onSelect(act) }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = act.label.replace(" Click", ""),
+                        color = if (isSel) NexusPrimary else NexusTextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InactivitySelector(selectedSec: Int, onSelect: (Int) -> Unit) {
+    val options = listOf(0 to "Off", 30 to "30s", 60 to "60s", 120 to "2m")
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(NexusCard)
+            .border(1.dp, NexusBorder, RoundedCornerShape(12.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text("Auto-Stop After Inactivity", color = NexusTextPrimary, fontSize = 12.sp)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEach { (sec, label) ->
+                val isSel = selectedSec == sec
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSel) NexusPrimary.copy(alpha = 0.2f) else NexusSurface)
+                        .border(1.dp, if (isSel) NexusPrimary else NexusBorder, RoundedCornerShape(8.dp))
+                        .clickable { onSelect(sec) }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label, color = if (isSel) NexusPrimary else NexusTextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 
@@ -149,7 +237,7 @@ private fun AirToggleRow(title: String, checked: Boolean, onChange: (Boolean) ->
             .clip(RoundedCornerShape(12.dp))
             .background(NexusCard)
             .border(1.dp, NexusBorder, RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -170,7 +258,7 @@ private fun AirSliderRow(title: String, valueLabel: String, value: Float, range:
             .clip(RoundedCornerShape(12.dp))
             .background(NexusCard)
             .border(1.dp, NexusBorder, RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(title, color = NexusTextPrimary, fontSize = 13.sp)

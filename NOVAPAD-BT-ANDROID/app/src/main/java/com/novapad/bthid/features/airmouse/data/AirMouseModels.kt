@@ -38,6 +38,32 @@ enum class CalibrationState {
     FAILED
 }
 
+enum class TiltClickAction(val label: String, val mouseButtonIndex: Int?) {
+    LEFT_CLICK("Left Click", 0),
+    RIGHT_CLICK("Right Click", 1),
+    MIDDLE_CLICK("Middle Click", 2),
+    NONE("Disabled", null)
+}
+
+enum class TiltGestureState {
+    NEUTRAL,
+    LEFT_CANDIDATE,
+    RIGHT_CANDIDATE,
+    CONFIRMED,
+    CLICK_DOWN,
+    CLICK_UP,
+    WAIT_FOR_NEUTRAL
+}
+
+enum class DpiPreset(val dpi: Int, val label: String) {
+    VERY_SLOW(400, "Very Slow"),
+    SLOW(800, "Slow"),
+    NORMAL(1200, "Normal"),
+    FAST(1600, "Fast"),
+    VERY_FAST(2400, "Very Fast"),
+    MAX(3200, "Maximum")
+}
+
 data class Quaternion(
     val w: Float = 1f,
     val x: Float = 0f,
@@ -47,30 +73,47 @@ data class Quaternion(
 
 data class TiltCalibrationData(
     val isCalibrated: Boolean = false,
-    val neutralQuaternion: Quaternion = Quaternion()
+    val neutralQuaternion: Quaternion = Quaternion(),
+    val lastCalibratedAtMs: Long = 0L
 )
 
 data class GyroCalibrationData(
     val isCalibrated: Boolean = false,
     val biasX: Float = 0f,
     val biasY: Float = 0f,
-    val biasZ: Float = 0f
+    val biasZ: Float = 0f,
+    val lastCalibratedAtMs: Long = 0L
 )
 
 data class AirMouseSettingsData(
     // General
     val airMouseEnabled: Boolean = true,
-    val defaultMode: AirMouseMode = AirMouseMode.HYBRID,
+    val defaultMode: AirMouseMode = AirMouseMode.GYRO,
     val autoRecenterOnStart: Boolean = true,
     val hapticEnabled: Boolean = true,
 
-    // Sensitivity
+    // Effective DPI & Sensitivity
+    val dpi: Int = 1200,
     val overallSensitivity: Float = 1.0f,
     val horizontalSensitivity: Float = 1.0f,
     val verticalSensitivity: Float = 1.0f,
     val tiltSensitivity: Float = 1.15f,
     val gyroSensitivity: Float = 1.25f,
     val cursorAcceleration: Float = 0.35f,
+
+    // Tilt-to-Click Gesture System
+    val tiltClickEnabled: Boolean = true,
+    val leftTiltThresholdDeg: Float = 70f,
+    val rightTiltThresholdDeg: Float = 70f,
+    val neutralRearmDeg: Float = 15f,
+    val tiltHoldDurationMs: Long = 240L,
+    val leftTiltAction: TiltClickAction = TiltClickAction.LEFT_CLICK,
+    val rightTiltAction: TiltClickAction = TiltClickAction.RIGHT_CLICK,
+    val tiltClickHaptic: Boolean = true,
+
+    // Screen Lock / Touch Guard & Safety
+    val screenLockEnabled: Boolean = false,
+    val autoStopInactivitySec: Int = 0, // 0 = Off
 
     // Motion Filtering
     val deadZone: Float = 0.04f,
@@ -117,5 +160,10 @@ data class AirMouseDiagnosticSnapshot(
     val eventTimestampNs: Long = 0L,
     val tiltCalibrated: Boolean = false,
     val gyroCalibrated: Boolean = false,
-    val isStationary: Boolean = true
+    val isStationary: Boolean = true,
+    val rollDeg: Float = 0f,
+    val pitchDeg: Float = 0f,
+    val tiltGestureState: TiltGestureState = TiltGestureState.NEUTRAL,
+    val lastTiltClickLabel: String = "None",
+    val activeMouseButtons: Int = 0
 )

@@ -3,7 +3,9 @@ package com.novapad.bthid
 import android.view.Surface
 import com.novapad.bthid.features.airmouse.data.MotionFilter
 import com.novapad.bthid.features.airmouse.data.Quaternion
+import com.novapad.bthid.features.airmouse.data.TiltGestureState
 import com.novapad.bthid.features.airmouse.domain.CursorMovementMapper
+import com.novapad.bthid.features.airmouse.domain.TiltClickGestureDetector
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -54,5 +56,54 @@ class AirMouseMathTest {
 
         mapper.reset()
         assertTrue(mapper.mapToReports(0.2f, 0.2f).isEmpty())
+    }
+
+    @Test
+    fun `dpiMultiplier scales monotonically from 400 to 3200 DPI`() {
+        val low = MotionFilter.dpiMultiplier(400)
+        val normal = MotionFilter.dpiMultiplier(1200)
+        val high = MotionFilter.dpiMultiplier(3200)
+        assertEquals(1.0f, normal, 0.001f)
+        assertTrue(low < normal)
+        assertTrue(high > normal)
+        assertEquals(low, MotionFilter.dpiMultiplier(100), 0.001f)
+        assertEquals(high, MotionFilter.dpiMultiplier(5000), 0.001f)
+    }
+
+    @Test
+    fun `tiltClickGestureDetector fires once per full tilt and re-arms only at neutral`() {
+        val detector = TiltClickGestureDetector()
+
+        // Small tilt does not trigger
+        val small = detector.update(rollDeg = -25f, nowMs = 100L, enabled = true)
+        assertEquals(TiltGestureState.NEUTRAL, small.state)
+        assertNull(small.triggeredSide)
+        assertFalse(small.suppressCursor)
+
+        // Cross left threshold -> LEFT_CANDIDATE (suppresses cursor)
+        val cand = detector.update(rollDeg = -75f, nowMs = 200L, enabled = true, holdDurationMs = 240L)
+        assertEquals(TiltGestureState.LEFT_CANDIDATE, cand.state)
+        assertNull(cand.triggeredSide)
+        assertTrue(cand.suppressCursor)
+
+        // Hold past 240ms -> fires LEFT once, enters WAIT_FOR_NEUTRAL
+        val confirmed = detector.update(rollDeg = -76f, nowMs = 460L, enabled = true, holdDurationMs = 240L)
+        assertEquals(TiltClickGestureDetector.TiltSide.LEFT, confirmed.triggeredSide)
+        assertEquals(TiltGestureState.CONFIRMED, confirmed.state)
+
+        // Continuing to hold tilted does NOT trigger another click
+        val heldAgain = detector.update(rollDeg = -80f, nowMs = 900L, enabled = true, holdDurationMs = 240L)
+        assertNull(heldAgain.triggeredSide)
+        assertEquals(TiltGestureState.WAIT_FOR_NEUTRAL, heldAgain.state)
+
+        // Returning to neutral re-arms
+        val rearmed = detector.update(rollDeg = 5f, nowMs = 1200L, enabled = true)
+        assertEquals(TiltGestureState.NEUTRAL, rearmed.state)
+        assertFalse(rearmed.suppressCursor)
+
+        // Full right tilt -> triggers RIGHT once
+        detector.update(rollDeg = 75f, nowMs = 1300L, enabled = true, holdDurationMs = 240L)
+        val rightConfirmed = detector.update(rollDeg = 76f, nowMs = 1560L, enabled = true, holdDurationMs = 240L)
+        assertEquals(TiltClickGestureDetector.TiltSide.RIGHT, rightConfirmed.triggeredSide)
     }
 }

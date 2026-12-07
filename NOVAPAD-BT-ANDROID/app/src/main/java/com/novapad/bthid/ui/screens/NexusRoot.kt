@@ -376,6 +376,7 @@ private fun NexusScreenContent(
         )
         NexusRoute.AIR_MOUSE_SETTINGS -> AirMouseSettingsScreen(
             engine = airMouseEngine,
+            onOpenCalibration = { onNavigate(NexusRoute.AIR_MOUSE_CALIBRATION) },
             onBack = { onNavigate(NexusRoute.AIR_MOUSE) }
         )
         NexusRoute.AIR_MOUSE_CALIBRATION -> AirMouseCalibrationScreen(

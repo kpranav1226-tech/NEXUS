@@ -62,6 +62,27 @@ object MotionFilter {
     }
 
     /**
+     * Extracts roll and pitch angles in degrees from a relative quaternion.
+     * Negative roll = tilted left, positive roll = tilted right.
+     */
+    fun extractRollPitchDegrees(qRel: Quaternion): Pair<Float, Float> {
+        val sinrCosp = 2f * (qRel.w * qRel.x + qRel.y * qRel.z)
+        val cosrCosp = 1f - 2f * (qRel.x * qRel.x + qRel.y * qRel.y)
+        val pitchRad = atan2(sinrCosp, cosrCosp)
+
+        val sinp = (2f * (qRel.w * qRel.y - qRel.z * qRel.x)).coerceIn(-1f, 1f)
+        val rollRad = asin(sinp)
+
+        val radToDeg = 57.29578f
+        return (rollRad * radToDeg) to (pitchRad * radToDeg)
+    }
+
+    /**
+     * Converts effective DPI (400..3200, baseline 1200) into a cursor speed multiplier.
+     */
+    fun dpiMultiplier(dpi: Int): Float = (dpi.coerceIn(400, 3200) / 1200f)
+
+    /**
      * Remaps sensor X/Y axes according to Android display rotation (portrait/landscape).
      */
     fun remapForDisplayRotation(x: Float, y: Float, displayRotation: Int): Pair<Float, Float> {
