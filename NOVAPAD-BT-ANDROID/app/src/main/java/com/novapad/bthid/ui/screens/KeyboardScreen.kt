@@ -60,6 +60,8 @@ import com.novapad.bthid.features.keyboard.editing.SpacebarCursorController
 import com.novapad.bthid.features.protools.MacroEngine
 import com.novapad.bthid.features.protools.ProToolsRepository
 import com.novapad.bthid.model.NexusSettings
+import com.novapad.bthid.ui.components.LaptopKeyRole
+import com.novapad.bthid.ui.components.LaptopKeyboardColors
 import com.novapad.bthid.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -77,7 +79,7 @@ private data class NexusKeySpec(
     val shiftLabel: String? = null,
     val code: Byte,
     val weight: Float = 1f,
-    val accent: Color = NexusPrimary,
+    val role: LaptopKeyRole = LaptopKeyRole.NORMAL,
     val isWideThock: Boolean = false
 )
 
@@ -158,8 +160,8 @@ fun KeyboardScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(NexusBackground)
-            .padding(horizontal = if (isLandscape) 10.dp else 10.dp, vertical = 6.dp),
+            .background(LaptopKeyboardColors.FrameBackground)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // ── Top Bar: 5 Mode Pills (Standard / Gaming / Function / Numpad / Custom) + Toolbar ──
@@ -354,8 +356,16 @@ fun KeyboardScreen(
             }
         )
 
-        // ── Active Keyboard Mode Body ─────────────────────────────────────
-        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+        // ── Active Keyboard Mode Body (Laptop Chassis Frame #303030) ──────
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(LaptopKeyboardColors.KeyboardFrame)
+                .border(1.dp, LaptopKeyboardColors.FrameBorder, RoundedCornerShape(10.dp))
+                .padding(5.dp)
+        ) {
             when (activeTab) {
                 KeyboardModeTab.STANDARD -> StandardQwertyBody(
                     onKeyEvent = ::handleKey,
@@ -565,9 +575,32 @@ private fun StandardQwertyBody(
     onWinChanged: (Boolean) -> Unit,
     onAltChanged: (Boolean) -> Unit
 ) {
+    val row0Func = remember {
+        listOf(
+            NexusKeySpec("Esc", null, HidKeycodes.KEY_ESC, 1.15f, LaptopKeyRole.ACCENT),
+            NexusKeySpec("F1", null, HidKeycodes.KEY_F1),
+            NexusKeySpec("F2", null, HidKeycodes.KEY_F2),
+            NexusKeySpec("F3", null, HidKeycodes.KEY_F3),
+            NexusKeySpec("F4", null, HidKeycodes.KEY_F4),
+            NexusKeySpec("F5", null, HidKeycodes.KEY_F5),
+            NexusKeySpec("F6", null, HidKeycodes.KEY_F6),
+            NexusKeySpec("F7", null, HidKeycodes.KEY_F7),
+            NexusKeySpec("F8", null, HidKeycodes.KEY_F8),
+            NexusKeySpec("F9", null, HidKeycodes.KEY_F9),
+            NexusKeySpec("F10", null, HidKeycodes.KEY_F10),
+            NexusKeySpec("F11", null, HidKeycodes.KEY_F11),
+            NexusKeySpec("F12", null, HidKeycodes.KEY_F12),
+            NexusKeySpec("Home", null, HidKeycodes.KEY_HOME, 1.05f, LaptopKeyRole.MODIFIER),
+            NexusKeySpec("End", null, HidKeycodes.KEY_END, 1.0f, LaptopKeyRole.MODIFIER),
+            NexusKeySpec("PgUp", null, HidKeycodes.KEY_PAGE_UP, 1.05f, LaptopKeyRole.MODIFIER),
+            NexusKeySpec("PgDn", null, HidKeycodes.KEY_PAGE_DOWN, 1.05f, LaptopKeyRole.MODIFIER),
+            NexusKeySpec("Del", null, HidKeycodes.KEY_DELETE, 1.1f, LaptopKeyRole.MODIFIER)
+        )
+    }
+
     val row1Normal = remember {
         listOf(
-            NexusKeySpec("Esc", null, HidKeycodes.KEY_ESC, 1f, NexusError),
+            NexusKeySpec("`", "~", HidKeycodes.KEY_GRAVE, 0.9f),
             NexusKeySpec("1", "!", HidKeycodes.KEY_1),
             NexusKeySpec("2", "@", HidKeycodes.KEY_2),
             NexusKeySpec("3", "#", HidKeycodes.KEY_3),
@@ -580,7 +613,7 @@ private fun StandardQwertyBody(
             NexusKeySpec("0", ")", HidKeycodes.KEY_0),
             NexusKeySpec("-", "_", HidKeycodes.KEY_MINUS),
             NexusKeySpec("=", "+", HidKeycodes.KEY_EQUAL),
-            NexusKeySpec("⌫", null, HidKeycodes.KEY_BACKSPACE, 1.4f, NexusWarning)
+            NexusKeySpec("⌫", null, HidKeycodes.KEY_BACKSPACE, 1.55f, LaptopKeyRole.MODIFIER)
         )
     }
 
@@ -599,13 +632,13 @@ private fun StandardQwertyBody(
             NexusKeySpec("F10", null, HidKeycodes.KEY_F10),
             NexusKeySpec("F11", null, HidKeycodes.KEY_F11),
             NexusKeySpec("F12", null, HidKeycodes.KEY_F12),
-            NexusKeySpec("DEL", null, HidKeycodes.KEY_DELETE, 1.4f, NexusError)
+            NexusKeySpec("Del", null, HidKeycodes.KEY_DELETE, 1.4f, LaptopKeyRole.MODIFIER)
         )
     }
 
     val row2 = remember {
         listOf(
-            NexusKeySpec("Tab", null, HidKeycodes.KEY_TAB, 1.3f, NexusTextSecondary),
+            NexusKeySpec("Tab", null, HidKeycodes.KEY_TAB, 1.35f, LaptopKeyRole.MODIFIER),
             NexusKeySpec("q", "Q", HidKeycodes.KEY_Q),
             NexusKeySpec("w", "W", HidKeycodes.KEY_W),
             NexusKeySpec("e", "E", HidKeycodes.KEY_E),
@@ -618,7 +651,7 @@ private fun StandardQwertyBody(
             NexusKeySpec("p", "P", HidKeycodes.KEY_P),
             NexusKeySpec("[", "{", HidKeycodes.KEY_LEFT_BRACKET),
             NexusKeySpec("]", "}", HidKeycodes.KEY_RIGHT_BRACKET),
-            NexusKeySpec("\\", "|", HidKeycodes.KEY_BACKSLASH, 1.1f)
+            NexusKeySpec("\\", "|", HidKeycodes.KEY_BACKSLASH, 1.15f)
         )
     }
 
@@ -635,7 +668,7 @@ private fun StandardQwertyBody(
             NexusKeySpec("l", "L", HidKeycodes.KEY_L),
             NexusKeySpec(";", ":", HidKeycodes.KEY_SEMICOLON),
             NexusKeySpec("'", "\"", HidKeycodes.KEY_APOSTROPHE),
-            NexusKeySpec("Enter", null, HidKeycodes.KEY_ENTER, 1.7f, NexusPrimary, isWideThock = true)
+            NexusKeySpec("Enter", null, HidKeycodes.KEY_ENTER, 1.75f, LaptopKeyRole.ACCENT, isWideThock = true)
         )
     }
 
@@ -654,13 +687,22 @@ private fun StandardQwertyBody(
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        // Row 0: Laptop Top Function & Navigation Strip
+        Row(modifier = Modifier.fillMaxWidth().weight(0.78f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            row0Func.forEach { k ->
+                NexusMechKey(k.label, k.role, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight(), fontSizeSp = 8) {
+                    onKeyEvent(k.code, it)
+                }
+            }
+        }
+
         // Row 1
         Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             val keys = if (fnActive) row1Fn else row1Normal
             keys.forEach { k ->
                 val text = if (!fnActive && shiftHeld && k.shiftLabel != null) k.shiftLabel else k.label
-                NexusMechKey(text, k.accent, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight(), k.isWideThock) {
+                NexusMechKey(text, k.role, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight(), k.isWideThock) {
                     onKeyEvent(k.code, it)
                 }
             }
@@ -670,7 +712,7 @@ private fun StandardQwertyBody(
         Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             row2.forEach { k ->
                 val text = if (shiftVisual && k.shiftLabel != null) k.shiftLabel else k.label
-                NexusMechKey(text, k.accent, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight()) {
+                NexusMechKey(text, k.role, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight()) {
                     onKeyEvent(k.code, it)
                 }
             }
@@ -678,10 +720,10 @@ private fun StandardQwertyBody(
 
         // Row 3
         Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            NexusToggleKey("Caps", capsActive, NexusWarning, soundPlayer, hapticEnabled, Modifier.weight(1.4f).fillMaxHeight(), onToggleCaps)
+            NexusToggleKey("Caps", capsActive, soundPlayer, hapticEnabled, Modifier.weight(1.5f).fillMaxHeight(), onToggleCaps)
             row3.forEach { k ->
                 val text = if (shiftVisual && k.shiftLabel != null) k.shiftLabel else k.label
-                NexusMechKey(text, k.accent, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight(), k.isWideThock) {
+                NexusMechKey(text, k.role, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight(), k.isWideThock) {
                     onKeyEvent(k.code, it)
                 }
             }
@@ -689,24 +731,24 @@ private fun StandardQwertyBody(
 
         // Row 4
         Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            NexusMechKey("Shift", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.6f).fillMaxHeight(), onStateChange = onShiftChanged)
+            NexusMechKey("Shift", LaptopKeyRole.MODIFIER, soundPlayer, hapticEnabled, Modifier.weight(1.7f).fillMaxHeight(), onStateChange = onShiftChanged)
             row4.forEach { k ->
                 val text = if (shiftVisual && k.shiftLabel != null) k.shiftLabel else k.label
-                NexusMechKey(text, k.accent, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight()) {
+                NexusMechKey(text, k.role, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight()) {
                     onKeyEvent(k.code, it)
                 }
             }
-            NexusMechKey("▲", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
+            NexusMechKey("▲", LaptopKeyRole.ACCENT, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
                 onKeyEvent(HidKeycodes.KEY_UP, it)
             }
-            NexusMechKey("Shift", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.2f).fillMaxHeight(), onStateChange = onShiftChanged)
+            NexusMechKey("Shift", LaptopKeyRole.MODIFIER, soundPlayer, hapticEnabled, Modifier.weight(1.25f).fillMaxHeight(), onStateChange = onShiftChanged)
         }
 
         // Row 5
         Row(modifier = Modifier.fillMaxWidth().weight(1.05f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            NexusMechKey("Ctrl", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.2f).fillMaxHeight(), onStateChange = onCtrlChanged)
-            NexusMechKey("Win", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.1f).fillMaxHeight(), onStateChange = onWinChanged)
-            NexusMechKey("Alt", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1.1f).fillMaxHeight(), onStateChange = onAltChanged)
+            NexusMechKey("Ctrl", LaptopKeyRole.MODIFIER, soundPlayer, hapticEnabled, Modifier.weight(1.2f).fillMaxHeight(), onStateChange = onCtrlChanged)
+            NexusMechKey("Win", LaptopKeyRole.MODIFIER, soundPlayer, hapticEnabled, Modifier.weight(1.1f).fillMaxHeight(), onStateChange = onWinChanged)
+            NexusMechKey("Alt", LaptopKeyRole.MODIFIER, soundPlayer, hapticEnabled, Modifier.weight(1.1f).fillMaxHeight(), onStateChange = onAltChanged)
             SpacebarCursorKey(
                 soundPlayer = soundPlayer,
                 hapticEnabled = hapticEnabled,
@@ -715,14 +757,14 @@ private fun StandardQwertyBody(
                 onSpaceKey = { onKeyEvent(HidKeycodes.KEY_SPACE, it) },
                 onCursorStep = onSpacebarCursorStep
             )
-            NexusToggleKey("Fn", fnActive, NexusWarning, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight(), onToggleFn)
-            NexusMechKey("◀", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
+            NexusToggleKey("Fn", fnActive, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight(), onToggleFn)
+            NexusMechKey("◀", LaptopKeyRole.ACCENT, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
                 onKeyEvent(HidKeycodes.KEY_LEFT, it)
             }
-            NexusMechKey("▼", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
+            NexusMechKey("▼", LaptopKeyRole.ACCENT, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
                 onKeyEvent(HidKeycodes.KEY_DOWN, it)
             }
-            NexusMechKey("▶", NexusPrimary, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
+            NexusMechKey("▶", LaptopKeyRole.ACCENT, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
                 onKeyEvent(HidKeycodes.KEY_RIGHT, it)
             }
         }
@@ -754,29 +796,29 @@ private fun FunctionKeyboardBody(
                 NexusKeySpec("F12", null, HidKeycodes.KEY_F12)
             ),
             listOf(
-                NexusKeySpec("PrtSc", null, HidKeycodes.KEY_PRINT_SCREEN, accent = NexusTextSecondary),
-                NexusKeySpec("Pause", null, HidKeycodes.KEY_PAUSE, accent = NexusTextSecondary),
-                NexusKeySpec("Insert", null, HidKeycodes.KEY_INSERT),
-                NexusKeySpec("Delete", null, HidKeycodes.KEY_DELETE, accent = NexusError),
-                NexusKeySpec("Home", null, HidKeycodes.KEY_HOME),
-                NexusKeySpec("End", null, HidKeycodes.KEY_END)
+                NexusKeySpec("PrtSc", null, HidKeycodes.KEY_PRINT_SCREEN, role = LaptopKeyRole.MODIFIER),
+                NexusKeySpec("Pause", null, HidKeycodes.KEY_PAUSE, role = LaptopKeyRole.MODIFIER),
+                NexusKeySpec("Insert", null, HidKeycodes.KEY_INSERT, role = LaptopKeyRole.MODIFIER),
+                NexusKeySpec("Delete", null, HidKeycodes.KEY_DELETE, role = LaptopKeyRole.MODIFIER),
+                NexusKeySpec("Home", null, HidKeycodes.KEY_HOME, role = LaptopKeyRole.MODIFIER),
+                NexusKeySpec("End", null, HidKeycodes.KEY_END, role = LaptopKeyRole.MODIFIER)
             ),
             listOf(
-                NexusKeySpec("PgUp", null, HidKeycodes.KEY_PAGE_UP),
-                NexusKeySpec("PgDn", null, HidKeycodes.KEY_PAGE_DOWN),
-                NexusKeySpec("◀", null, HidKeycodes.KEY_LEFT),
-                NexusKeySpec("▲", null, HidKeycodes.KEY_UP),
-                NexusKeySpec("▼", null, HidKeycodes.KEY_DOWN),
-                NexusKeySpec("▶", null, HidKeycodes.KEY_RIGHT)
+                NexusKeySpec("PgUp", null, HidKeycodes.KEY_PAGE_UP, role = LaptopKeyRole.MODIFIER),
+                NexusKeySpec("PgDn", null, HidKeycodes.KEY_PAGE_DOWN, role = LaptopKeyRole.MODIFIER),
+                NexusKeySpec("◀", null, HidKeycodes.KEY_LEFT, role = LaptopKeyRole.ACCENT),
+                NexusKeySpec("▲", null, HidKeycodes.KEY_UP, role = LaptopKeyRole.ACCENT),
+                NexusKeySpec("▼", null, HidKeycodes.KEY_DOWN, role = LaptopKeyRole.ACCENT),
+                NexusKeySpec("▶", null, HidKeycodes.KEY_RIGHT, role = LaptopKeyRole.ACCENT)
             )
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         rows.forEach { row ->
-            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 row.forEach { k ->
-                    NexusMechKey(k.label, k.accent, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
+                    NexusMechKey(k.label, k.role, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
                         onKeyEvent(k.code, it)
                     }
                 }
@@ -794,33 +836,33 @@ private fun NumpadBody(
     val rows = remember {
         listOf(
             listOf(
-                NexusKeySpec("Num", null, HidKeycodes.KEY_NUM_LOCK, accent = NexusWarning),
-                NexusKeySpec("/", null, HidKeycodes.KEY_KP_DIVIDE),
-                NexusKeySpec("*", null, HidKeycodes.KEY_KP_MULTIPLY),
-                NexusKeySpec("-", null, HidKeycodes.KEY_KP_MINUS)
+                NexusKeySpec("Num", null, HidKeycodes.KEY_NUM_LOCK, role = LaptopKeyRole.MODIFIER),
+                NexusKeySpec("/", null, HidKeycodes.KEY_KP_DIVIDE, role = LaptopKeyRole.MODIFIER),
+                NexusKeySpec("*", null, HidKeycodes.KEY_KP_MULTIPLY, role = LaptopKeyRole.MODIFIER),
+                NexusKeySpec("-", null, HidKeycodes.KEY_KP_MINUS, role = LaptopKeyRole.MODIFIER)
             ),
             listOf(
                 NexusKeySpec("7", null, HidKeycodes.KEY_KP_7),
                 NexusKeySpec("8", null, HidKeycodes.KEY_KP_8),
                 NexusKeySpec("9", null, HidKeycodes.KEY_KP_9),
-                NexusKeySpec("+", null, HidKeycodes.KEY_KP_PLUS, accent = NexusPrimary)
+                NexusKeySpec("+", null, HidKeycodes.KEY_KP_PLUS, role = LaptopKeyRole.MODIFIER)
             ),
             listOf(
                 NexusKeySpec("4", null, HidKeycodes.KEY_KP_4),
                 NexusKeySpec("5", null, HidKeycodes.KEY_KP_5),
                 NexusKeySpec("6", null, HidKeycodes.KEY_KP_6),
-                NexusKeySpec("⌫", null, HidKeycodes.KEY_BACKSPACE, accent = NexusWarning)
+                NexusKeySpec("⌫", null, HidKeycodes.KEY_BACKSPACE, role = LaptopKeyRole.MODIFIER)
             ),
             listOf(
                 NexusKeySpec("1", null, HidKeycodes.KEY_KP_1),
                 NexusKeySpec("2", null, HidKeycodes.KEY_KP_2),
                 NexusKeySpec("3", null, HidKeycodes.KEY_KP_3),
-                NexusKeySpec("Enter", null, HidKeycodes.KEY_KP_ENTER, accent = NexusPrimary, isWideThock = true)
+                NexusKeySpec("Enter", null, HidKeycodes.KEY_KP_ENTER, role = LaptopKeyRole.ACCENT, isWideThock = true)
             ),
             listOf(
                 NexusKeySpec("0", null, HidKeycodes.KEY_KP_0, weight = 2.1f),
                 NexusKeySpec(".", null, HidKeycodes.KEY_KP_DOT, weight = 1f),
-                NexusKeySpec("Esc", null, HidKeycodes.KEY_ESC, weight = 1f, accent = NexusError)
+                NexusKeySpec("Esc", null, HidKeycodes.KEY_ESC, weight = 1f, role = LaptopKeyRole.ACCENT)
             )
         )
     }
@@ -829,7 +871,7 @@ private fun NumpadBody(
         rows.forEach { row ->
             Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 row.forEach { k ->
-                    NexusMechKey(k.label, k.accent, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight(), k.isWideThock) {
+                    NexusMechKey(k.label, k.role, soundPlayer, hapticEnabled, Modifier.weight(k.weight).fillMaxHeight(), k.isWideThock) {
                         onKeyEvent(k.code, it)
                     }
                 }
@@ -852,14 +894,21 @@ private fun SpacebarCursorKey(
     var cursorModeActive by remember { mutableStateOf(false) }
     val controller = remember { SpacebarCursorController(stepThresholdPx = 22f) }
 
+    val surfaceColor = when {
+        cursorModeActive -> LaptopKeyboardColors.ModifierSurfacePressed
+        pressed -> LaptopKeyboardColors.NormalSurfacePressed
+        else -> LaptopKeyboardColors.NormalSurface
+    }
+    val textColor = if (cursorModeActive) LaptopKeyboardColors.ModifierText else LaptopKeyboardColors.NormalText
+
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(Color(0xFF030503))
+            .clip(RoundedCornerShape(5.dp))
+            .background(LaptopKeyboardColors.NormalBezel)
             .padding(bottom = if (pressed) 1.dp else 3.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (cursorModeActive) NexusWarning.copy(alpha = 0.25f) else if (pressed) NexusPrimary else NexusCard)
-            .border(1.dp, if (cursorModeActive) NexusWarning else NexusPrimary.copy(alpha = if (pressed) 1f else 0.35f), RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(4.dp))
+            .background(surfaceColor)
+            .border(1.dp, LaptopKeyboardColors.NormalBorder, RoundedCornerShape(4.dp))
             .pointerInput(hapticEnabled, spacebarCursorEnabled) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -871,7 +920,6 @@ private fun SpacebarCursorKey(
 
                     val downTime = System.currentTimeMillis()
                     var lastX = down.position.x
-                    var spaceSent = false
 
                     while (true) {
                         val event = awaitPointerEvent()
@@ -893,7 +941,7 @@ private fun SpacebarCursorKey(
                         change.consume()
                     }
 
-                    if (!cursorModeActive && !spaceSent) {
+                    if (!cursorModeActive) {
                         onSpaceKey(true)
                         onSpaceKey(false)
                     }
@@ -907,9 +955,9 @@ private fun SpacebarCursorKey(
     ) {
         Text(
             text = if (cursorModeActive) "◀  CURSOR  ▶" else "Space",
-            color = if (cursorModeActive) NexusWarning else if (pressed) NexusBackground else NexusTextPrimary,
+            color = textColor,
             fontSize = 11.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Medium
         )
     }
 }
@@ -917,27 +965,53 @@ private fun SpacebarCursorKey(
 @Composable
 private fun NexusMechKey(
     label: String,
-    accent: Color,
+    role: LaptopKeyRole,
     soundPlayer: MechanicalSoundPlayer,
     hapticEnabled: Boolean,
     modifier: Modifier = Modifier,
     isWideThock: Boolean = false,
+    fontSizeSp: Int? = null,
     onStateChange: (Boolean) -> Unit
 ) {
     val view = LocalView.current
     var pressed by remember { mutableStateOf(false) }
 
-    val bg by animateColorAsState(if (pressed) accent else NexusCard, label = "nkBg")
-    val fg by animateColorAsState(if (pressed) NexusBackground else NexusTextPrimary, label = "nkFg")
+    val baseSurface = when (role) {
+        LaptopKeyRole.NORMAL -> LaptopKeyboardColors.NormalSurface
+        LaptopKeyRole.MODIFIER -> LaptopKeyboardColors.ModifierSurface
+        LaptopKeyRole.ACCENT -> LaptopKeyboardColors.AccentSurface
+    }
+    val pressedSurface = when (role) {
+        LaptopKeyRole.NORMAL -> LaptopKeyboardColors.NormalSurfacePressed
+        LaptopKeyRole.MODIFIER -> LaptopKeyboardColors.ModifierSurfacePressed
+        LaptopKeyRole.ACCENT -> LaptopKeyboardColors.AccentSurfacePressed
+    }
+    val bezelColor = when (role) {
+        LaptopKeyRole.NORMAL -> LaptopKeyboardColors.NormalBezel
+        LaptopKeyRole.MODIFIER -> LaptopKeyboardColors.ModifierBezel
+        LaptopKeyRole.ACCENT -> LaptopKeyboardColors.AccentBezel
+    }
+    val textColor = when (role) {
+        LaptopKeyRole.NORMAL -> LaptopKeyboardColors.NormalText
+        LaptopKeyRole.MODIFIER -> LaptopKeyboardColors.ModifierText
+        LaptopKeyRole.ACCENT -> LaptopKeyboardColors.AccentText
+    }
+    val borderColor = when (role) {
+        LaptopKeyRole.NORMAL -> LaptopKeyboardColors.NormalBorder
+        LaptopKeyRole.MODIFIER -> LaptopKeyboardColors.ModifierBorder
+        LaptopKeyRole.ACCENT -> LaptopKeyboardColors.AccentBorder
+    }
+
+    val bg by animateColorAsState(if (pressed) pressedSurface else baseSurface, label = "nkBg")
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(Color(0xFF030503))
+            .clip(RoundedCornerShape(5.dp))
+            .background(bezelColor)
             .padding(bottom = if (pressed) 1.dp else 3.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(4.dp))
             .background(bg)
-            .border(1.dp, accent.copy(alpha = if (pressed) 1f else 0.35f), RoundedCornerShape(6.dp))
+            .border(1.dp, borderColor, RoundedCornerShape(4.dp))
             .pointerInput(hapticEnabled) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -960,9 +1034,9 @@ private fun NexusMechKey(
     ) {
         Text(
             text = label,
-            color = fg,
-            fontSize = if (label.length > 2) 10.sp else 13.sp,
-            fontWeight = FontWeight.SemiBold,
+            color = textColor,
+            fontSize = (fontSizeSp ?: if (label.length > 2) 10 else 13).sp,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Clip
         )
@@ -973,21 +1047,24 @@ private fun NexusMechKey(
 private fun NexusToggleKey(
     label: String,
     active: Boolean,
-    accent: Color,
     soundPlayer: MechanicalSoundPlayer,
     hapticEnabled: Boolean,
     modifier: Modifier = Modifier,
     onToggle: () -> Unit
 ) {
     val view = LocalView.current
+    val surface = if (active) LaptopKeyboardColors.AccentSurface else LaptopKeyboardColors.ModifierSurface
+    val textColor = if (active) LaptopKeyboardColors.AccentText else LaptopKeyboardColors.ModifierText
+    val borderColor = if (active) LaptopKeyboardColors.AccentBorder else LaptopKeyboardColors.ModifierBorder
+
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(Color(0xFF030503))
+            .clip(RoundedCornerShape(5.dp))
+            .background(LaptopKeyboardColors.ModifierBezel)
             .padding(bottom = if (active) 1.dp else 3.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (active) accent else NexusCard)
-            .border(1.dp, if (active) accent else NexusBorder, RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(4.dp))
+            .background(surface)
+            .border(1.dp, borderColor, RoundedCornerShape(4.dp))
             .clickable {
                 soundPlayer.playKeyDown(false)
                 if (hapticEnabled) {
@@ -999,9 +1076,9 @@ private fun NexusToggleKey(
     ) {
         Text(
             text = label,
-            color = if (active) NexusBackground else NexusTextPrimary,
+            color = textColor,
             fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
     }

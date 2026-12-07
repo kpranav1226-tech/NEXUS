@@ -46,6 +46,8 @@ import com.novapad.bthid.bluetooth.HidConnectionState
 import com.novapad.bthid.bluetooth.HidKeycodes
 import com.novapad.bthid.core.input.GamingKeyboardInputEngine
 import com.novapad.bthid.features.protools.*
+import com.novapad.bthid.ui.components.LaptopKeyRole
+import com.novapad.bthid.ui.components.LaptopKeyboardColors
 import com.novapad.bthid.ui.theme.*
 import kotlinx.coroutines.launch
 
@@ -712,27 +714,46 @@ private fun GamingKeyCap(
     modifier: Modifier = Modifier,
     onCustomizeClick: () -> Unit
 ) {
-    val keyAccent = when {
-        key.def.isDangerAccent -> NexusError
-        key.def.isMovementAccent -> accentColor
-        else -> accentColor.copy(alpha = 0.85f)
+    val role = when {
+        key.def.id in setOf("gk_esc", "gk_enter", "gk_up", "gk_down", "gk_left", "gk_right") -> LaptopKeyRole.ACCENT
+        key.binding.isModifier || key.def.id in setOf("gk_tab", "gk_caps", "gk_back") -> LaptopKeyRole.MODIFIER
+        else -> LaptopKeyRole.NORMAL
     }
     val hiddenAlpha = if (!key.visible && isCustomizing) 0.30f else opacity
-    val bgColor = if (isPressed) keyAccent else NexusCard
-    val fgColor = if (isPressed) NexusBackground else NexusTextPrimary
+    val bgColor = when (role) {
+        LaptopKeyRole.NORMAL -> if (isPressed) LaptopKeyboardColors.NormalSurfacePressed else LaptopKeyboardColors.NormalSurface
+        LaptopKeyRole.MODIFIER -> if (isPressed) LaptopKeyboardColors.ModifierSurfacePressed else LaptopKeyboardColors.ModifierSurface
+        LaptopKeyRole.ACCENT -> if (isPressed) LaptopKeyboardColors.AccentSurfacePressed else LaptopKeyboardColors.AccentSurface
+    }
+    val bezelColor = when (role) {
+        LaptopKeyRole.NORMAL -> LaptopKeyboardColors.NormalBezel
+        LaptopKeyRole.MODIFIER -> LaptopKeyboardColors.ModifierBezel
+        LaptopKeyRole.ACCENT -> LaptopKeyboardColors.AccentBezel
+    }
+    val fgColor = when (role) {
+        LaptopKeyRole.NORMAL -> LaptopKeyboardColors.NormalText
+        LaptopKeyRole.MODIFIER -> LaptopKeyboardColors.ModifierText
+        LaptopKeyRole.ACCENT -> LaptopKeyboardColors.AccentText
+    }
+    val borderColor = when {
+        isCustomizing -> NexusWarning
+        role == LaptopKeyRole.NORMAL -> LaptopKeyboardColors.NormalBorder
+        role == LaptopKeyRole.MODIFIER -> LaptopKeyboardColors.ModifierBorder
+        else -> LaptopKeyboardColors.AccentBorder
+    }
 
     Box(
         modifier = modifier
             .alpha(hiddenAlpha)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF030503))
+            .clip(RoundedCornerShape(5.dp))
+            .background(bezelColor)
             .padding(bottom = if (isPressed) 1.dp else 3.dp)
-            .clip(RoundedCornerShape(7.dp))
+            .clip(RoundedCornerShape(4.dp))
             .background(bgColor)
             .border(
-                width = if (isPressed || isCustomizing) 1.5.dp else 1.dp,
-                color = if (isCustomizing) NexusWarning else keyAccent.copy(alpha = if (isPressed) 1f else 0.45f),
-                shape = RoundedCornerShape(7.dp)
+                width = if (isCustomizing) 1.5.dp else 1.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(4.dp)
             )
             .then(if (isCustomizing) Modifier.clickable { onCustomizeClick() } else Modifier),
         contentAlignment = Alignment.Center
@@ -742,12 +763,12 @@ private fun GamingKeyCap(
                 text = key.label,
                 color = fgColor,
                 fontSize = if (key.label.length > 3) 10.sp else 13.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Clip
             )
             if (key.macroId != null) {
-                Text("MACRO", color = if (isPressed) NexusBackground else NexusWarning, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                Text("MACRO", color = fgColor.copy(alpha = 0.7f), fontSize = 7.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
