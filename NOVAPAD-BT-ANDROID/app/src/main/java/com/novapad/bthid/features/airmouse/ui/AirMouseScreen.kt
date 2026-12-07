@@ -171,8 +171,8 @@ fun AirMouseScreen(
                     }
                 }
                 Column {
-                    Text("NEXUS", color = NexusTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                    Text("Gyroscope Air Mouse", color = NexusPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("NEXUS", color = NexusTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
+                    Text("Gyroscope Air Mouse", color = NexusTextSecondary, fontSize = 11.sp)
                 }
             }
 
@@ -911,7 +911,7 @@ private fun MainActionRow(
                         text = if (isRunning) "ACTIVE" else "START",
                         color = if (isRunning) NexusPrimary else NexusBackground,
                         fontSize = 10.sp,
-                        fontWeight = FontWeight.Black
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -974,9 +974,9 @@ private fun DpiControlCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("DPI / Cursor Speed", color = NexusTextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("DPI / Cursor speed", color = NexusTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("$dpi DPI", color = NexusPrimary, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                Text("$dpi DPI", color = NexusPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     text = "Reset",
                     color = NexusTextSecondary,

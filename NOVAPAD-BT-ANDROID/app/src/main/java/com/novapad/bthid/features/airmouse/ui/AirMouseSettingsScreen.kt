@@ -78,7 +78,7 @@ fun AirMouseSettingsScreen(
         }
 
         // ── Cursor & Motion ───────────────────────────────────────────────
-        SectionLabel("CURSOR & MOTION")
+        SectionLabel("Cursor & motion")
         AirSliderRow("Effective DPI (Cursor Speed)", "${settings.dpi} DPI", settings.dpi.toFloat(), 400f..3200f) { v ->
             update { it.copy(dpi = (v / 50f).toInt() * 50) }
         }
@@ -119,7 +119,7 @@ fun AirMouseSettingsScreen(
         AirToggleRow("Invert Y Axis", settings.invertY) { v -> update { it.copy(invertY = v) } }
 
         // ── Volume Button Controls ────────────────────────────────────────
-        SectionLabel("VOLUME BUTTON CONTROLS")
+        SectionLabel("Volume button controls")
         AirToggleRow("Enable Volume Button Mouse Controls", settings.volumeButtonsEnabled) { v -> update { it.copy(volumeButtonsEnabled = v) } }
         AirToggleRow("Restore Normal Volume Behaviour", settings.restoreNormalVolume) { v -> update { it.copy(restoreNormalVolume = v) } }
         AirToggleRow("Press-and-Hold Drag Mode", settings.volumeHoldToDrag) { v -> update { it.copy(volumeHoldToDrag = v) } }
@@ -147,7 +147,7 @@ fun AirMouseSettingsScreen(
         }
 
         // ── Tilt Click ────────────────────────────────────────────────────
-        SectionLabel("TILT CLICK (GESTURE CLICK)")
+        SectionLabel("Tilt click (gesture)")
         AirToggleRow("Enable Tilt-to-Click", settings.tiltClickEnabled) { v -> update { it.copy(tiltClickEnabled = v) } }
         AirSliderRow("Left Tilt Threshold", "${settings.leftTiltThresholdDeg.toInt()}°", settings.leftTiltThresholdDeg, 45f..85f) { v ->
             update { it.copy(leftTiltThresholdDeg = v) }
@@ -163,7 +163,7 @@ fun AirMouseSettingsScreen(
         AirToggleRow("Tilt Click Haptic Feedback", settings.tiltClickHaptic) { v -> update { it.copy(tiltClickHaptic = v) } }
 
         // ── Screen & Safety ───────────────────────────────────────────────
-        SectionLabel("SCREEN & SAFETY")
+        SectionLabel("Screen & safety")
         AirToggleRow("Screen Lock (Touch Guard)", settings.screenLockEnabled) { v -> update { it.copy(screenLockEnabled = v) } }
         AirToggleRow("Stop on Bluetooth Disconnect", settings.autoStopOnDisconnect) { v -> update { it.copy(autoStopOnDisconnect = v) } }
         InactivitySelector(settings.autoStopInactivitySec) { sec -> update { it.copy(autoStopInactivitySec = sec) } }
@@ -177,7 +177,7 @@ fun AirMouseSettingsScreen(
         }
 
         // ── Host Companion (True Cursor Recenter) ─────────────────────────
-        SectionLabel("HOST COMPANION (TRUE CURSOR RECENTER)")
+        SectionLabel("Host companion (cursor recenter)")
         var hostIpInput by remember(settings.companionHost) { mutableStateOf(settings.companionHost) }
         var portInput by remember(settings.companionPort) { mutableStateOf(settings.companionPort.toString()) }
         var tokenInput by remember(settings.companionToken) { mutableStateOf(settings.companionToken) }
@@ -253,7 +253,7 @@ fun AirMouseSettingsScreen(
         }
 
         // ── Calibration ───────────────────────────────────────────────────
-        SectionLabel("CALIBRATION")
+        SectionLabel("Calibration")
         val lastCalMs = maxOf(tiltCal.lastCalibratedAtMs, gyroCal.lastCalibratedAtMs)
         val lastCalText = if (lastCalMs > 0L) {
             SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(lastCalMs))
@@ -409,7 +409,7 @@ private fun InactivitySelector(selectedSec: Int, onSelect: (Int) -> Unit) {
 
 @Composable
 private fun SectionLabel(text: String) {
-    Text(text, color = NexusPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+    Text(text, color = NexusTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
 }
 
 @Composable

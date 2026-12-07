@@ -290,14 +290,9 @@ private fun NexusTouchpad(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0xFF132215), NexusSurface),
-                    radius = 650f
-                )
-            )
-            .border(1.2.dp, NexusPrimary.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(NexusSurface)
+            .border(1.dp, NexusBorder, RoundedCornerShape(16.dp))
             .pointerInput(
                 settings.pointerSpeed,
                 settings.pointerAcceleration,

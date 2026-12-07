@@ -724,11 +724,6 @@ private fun GamingKeyCap(
     Box(
         modifier = modifier
             .alpha(hiddenAlpha)
-            .then(
-                if (isPressed) {
-                    Modifier.shadow(8.dp, RoundedCornerShape(8.dp), ambientColor = keyAccent, spotColor = keyAccent)
-                } else Modifier
-            )
             .clip(RoundedCornerShape(8.dp))
             .background(Color(0xFF030503))
             .padding(bottom = if (isPressed) 1.dp else 3.dp)

@@ -89,21 +89,16 @@ fun HomeScreen(
                         Text(
                             text = "NEXUS",
                             color = NexusTextPrimary,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 1.sp
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.5.sp
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = "v1.0",
-                            color = NexusPrimary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(NexusPrimary.copy(alpha = 0.14f))
-                                .border(1.dp, NexusPrimary.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                            color = NexusTextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                     Text(
@@ -128,18 +123,14 @@ fun HomeScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(NexusCard, NexusSurface)
-                    )
-                )
+                .clip(RoundedCornerShape(16.dp))
+                .background(NexusSurface)
                 .border(
                     1.dp,
-                    if (isConnected) NexusPrimary.copy(alpha = 0.6f) else NexusBorder,
-                    RoundedCornerShape(18.dp)
+                    if (isConnected) NexusPrimary.copy(alpha = 0.45f) else NexusBorder,
+                    RoundedCornerShape(16.dp)
                 )
-                .padding(14.dp)
+                .padding(16.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -153,24 +144,17 @@ fun HomeScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (isConnected) NexusPrimary.copy(alpha = 0.18f)
-                                else NexusPrimary.copy(alpha = 0.08f)
-                            )
-                            .border(
-                                1.dp,
-                                if (isConnected) NexusPrimary else NexusBorder,
-                                RoundedCornerShape(12.dp)
-                            ),
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(NexusCard)
+                            .border(1.dp, NexusBorder, RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (isConnected) Icons.Outlined.BluetoothConnected else Icons.Outlined.Bluetooth,
                             contentDescription = "Bluetooth",
-                            tint = NexusPrimary,
-                            modifier = Modifier.size(22.dp)
+                            tint = if (isConnected) NexusPrimary else NexusTextSecondary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
@@ -354,13 +338,9 @@ private fun ModeHubCard(
 ) {
     Column(
         modifier = modifier
-            .height(142.dp)
+            .height(128.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(
-                Brush.verticalGradient(
-                    listOf(NexusCard, NexusSurface)
-                )
-            )
+            .background(NexusSurface)
             .border(1.dp, NexusBorder, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(12.dp),
@@ -369,13 +349,13 @@ private fun ModeHubCard(
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(NexusPrimary.copy(alpha = 0.10f))
-                .border(1.dp, NexusPrimary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(NexusCard)
+                .border(1.dp, NexusBorder, RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = title, tint = NexusPrimary, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = title, tint = NexusTextPrimary, modifier = Modifier.size(20.dp))
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -383,8 +363,8 @@ private fun ModeHubCard(
                 text = title,
                 color = NexusTextPrimary,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 16.sp,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
             Spacer(Modifier.height(2.dp))
@@ -392,7 +372,7 @@ private fun ModeHubCard(
                 Text(
                     text = subtitle,
                     color = if (isConnected) NexusPrimary else NexusTextSecondary,
-                    fontSize = 10.sp
+                    fontSize = 11.sp
                 )
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -414,15 +394,15 @@ private fun QuickActionTile(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(NexusCard)
-            .border(1.dp, NexusBorder, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(NexusSurface)
+            .border(1.dp, NexusBorder, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 14.dp, horizontal = 6.dp),
+            .padding(vertical = 12.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(icon, contentDescription = label, tint = NexusPrimary, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = label, tint = NexusTextSecondary, modifier = Modifier.size(18.dp))
         Text(
             text = label,
             color = NexusTextPrimary,

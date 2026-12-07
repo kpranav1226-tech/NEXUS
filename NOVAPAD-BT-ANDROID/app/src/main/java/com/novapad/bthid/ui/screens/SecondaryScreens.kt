@@ -254,7 +254,7 @@ fun SettingsScreen(
         SettingsNavRow("Keyboard Settings", "Mechanical sound, macros", Icons.Outlined.Keyboard, onOpenKeyboardSettings)
         SettingsNavRow("Controller Layout", "Deadzone, curves, compatibility", Icons.Outlined.SportsEsports, onOpenGamepadSettings)
 
-        Text("PERSONALIZATION", color = NexusPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+        Text("Personalization", color = NexusTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
         SettingsNavRow("Navigation Layout", "Reorder panels, left/right rail & bar placement", Icons.Outlined.DashboardCustomize, onOpenNavigationLayout)
 
         // Haptic Feedback Toggle
@@ -475,7 +475,7 @@ private fun SettingsNavRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(icon, contentDescription = null, tint = NexusPrimary)
+            Icon(icon, contentDescription = null, tint = NexusTextSecondary, modifier = Modifier.size(20.dp))
             Column {
                 Text(title, color = NexusTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Text(subtitle, color = NexusTextSecondary, fontSize = 11.sp)
