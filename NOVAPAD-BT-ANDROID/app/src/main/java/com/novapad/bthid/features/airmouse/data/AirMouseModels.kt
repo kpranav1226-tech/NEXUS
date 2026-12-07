@@ -4,18 +4,17 @@ enum class AirMouseMode(
     val title: String,
     val description: String
 ) {
-    TILT(
-        title = "Tilt Control",
-        description = "Move cursor by tilting phone from calibrated neutral"
-    ),
     GYRO(
-        title = "Gyroscope Control",
-        description = "Rotate phone in air like a laser pointer"
-    ),
-    HYBRID(
-        title = "Hybrid Control",
-        description = "Motion cursor + touchscreen Left, Right & Drag buttons"
+        title = "Gyroscope Air Mouse",
+        description = "Rotate phone in air to move cursor smoothly"
     )
+}
+
+enum class VolumeButtonAction(val label: String, val mouseButtonIndex: Int?) {
+    LEFT_CLICK("Left Click", 0),
+    RIGHT_CLICK("Right Click", 1),
+    MIDDLE_CLICK("Middle Click", 2),
+    NONE("No Action", null)
 }
 
 enum class SamplingRatePreset(val label: String, val delayUs: Int) {
@@ -135,7 +134,15 @@ data class AirMouseSettingsData(
     // Optional Host Companion for true screen-center cursor recentering
     val companionHost: String = "",
     val companionPort: Int = 51724,
-    val companionToken: String = ""
+    val companionToken: String = "",
+
+    // Physical Volume Button Mouse Controls
+    val volumeButtonsEnabled: Boolean = true,
+    val volumeUpAction: VolumeButtonAction = VolumeButtonAction.LEFT_CLICK,
+    val volumeDownAction: VolumeButtonAction = VolumeButtonAction.RIGHT_CLICK,
+    val restoreNormalVolume: Boolean = false,
+    val volumeHoldToDrag: Boolean = false,
+    val volumeHapticFeedback: Boolean = true
 )
 
 data class SensorAvailability(
@@ -152,7 +159,7 @@ data class SensorAvailability(
 
 data class AirMouseDiagnosticSnapshot(
     val runState: AirMouseRunState = AirMouseRunState.STOPPED,
-    val activeMode: AirMouseMode = AirMouseMode.HYBRID,
+    val activeMode: AirMouseMode = AirMouseMode.GYRO,
     val availability: SensorAvailability = SensorAvailability(),
     val sensorAccuracy: Int = -1,
     val sensorEventReceived: Boolean = false,

@@ -94,6 +94,20 @@ fun AirMouseScreen(
         }
     }
 
+    LaunchedEffect(engine) {
+        engine.volumeClickEvents.collect { btnIdx ->
+            if (settings.volumeHapticFeedback && settings.hapticEnabled) {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_PRESS)
+            }
+            val label = when (btnIdx) {
+                1 -> "Right Click"
+                2 -> "Middle Click"
+                else -> "Left Click"
+            }
+            statusBanner = "Volume Click: $label"
+        }
+    }
+
     LaunchedEffect(statusBanner) {
         if (statusBanner != null) {
             delay(1800L)
@@ -153,7 +167,7 @@ fun AirMouseScreen(
                 }
                 Column {
                     Text("NEXUS", color = NexusTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                    Text("Air Mouse", color = NexusTextSecondary, fontSize = 11.sp)
+                    Text("Gyroscope Air Mouse", color = NexusPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -242,28 +256,27 @@ fun AirMouseScreen(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Left: Mode Selector + Status + Live Phone Indicator
+                // Left: Status + Live Phone Indicator
                 Column(
                     modifier = Modifier.weight(0.34f).fillMaxHeight().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    AirMouseModeSelector(activeMode, isLocked) { engine.setMode(it) }
                     MotionStatusAndOrientationPanel(
                         runState = runState,
-                        activeMode = activeMode,
                         dpi = settings.dpi,
                         sensitivity = settings.overallSensitivity,
-                        tiltCalibrated = diag.tiltCalibrated,
-                        gyroCalibrated = diag.gyroCalibrated,
+                        gyroCalibrated = diag.gyroCalibrated || diag.tiltCalibrated,
                         rollDeg = diag.rollDeg,
                         pitchDeg = diag.pitchDeg,
                         screenLockEnabled = isLocked,
-                        tiltClickEnabled = settings.tiltClickEnabled,
+                        volumeMappingActive = settings.volumeButtonsEnabled && !settings.restoreNormalVolume,
+                        volumeUpLabel = settings.volumeUpAction.label,
+                        volumeDownLabel = settings.volumeDownAction.label,
                         onToggleLock = {
                             if (!isLocked) updateSettings { it.copy(screenLockEnabled = true) }
                         },
-                        onToggleTiltClick = {
-                            if (!isLocked) updateSettings { it.copy(tiltClickEnabled = !it.tiltClickEnabled) }
+                        onToggleVolumeMapping = {
+                            if (!isLocked) updateSettings { it.copy(restoreNormalVolume = !it.restoreNormalVolume) }
                         }
                     )
                 }
@@ -304,12 +317,11 @@ fun AirMouseScreen(
                         enabled = !isLocked,
                         onDpiChange = { newDpi -> updateSettings { it.copy(dpi = newDpi) } }
                     )
-                    TiltClickStatusStrip(
-                        enabled = settings.tiltClickEnabled,
-                        leftThresholdDeg = settings.leftTiltThresholdDeg,
-                        rightThresholdDeg = settings.rightTiltThresholdDeg,
-                        rollDeg = diag.rollDeg,
-                        gestureState = diag.tiltGestureState
+                    VolumeMappingStrip(
+                        enabled = settings.volumeButtonsEnabled && !settings.restoreNormalVolume,
+                        holdToDrag = settings.volumeHoldToDrag,
+                        volUpLabel = settings.volumeUpAction.label,
+                        volDownLabel = settings.volumeDownAction.label
                     )
                 }
             }
@@ -319,24 +331,22 @@ fun AirMouseScreen(
                 modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AirMouseModeSelector(activeMode, isLocked) { engine.setMode(it) }
-
                 MotionStatusAndOrientationPanel(
                     runState = runState,
-                    activeMode = activeMode,
                     dpi = settings.dpi,
                     sensitivity = settings.overallSensitivity,
-                    tiltCalibrated = diag.tiltCalibrated,
-                    gyroCalibrated = diag.gyroCalibrated,
+                    gyroCalibrated = diag.gyroCalibrated || diag.tiltCalibrated,
                     rollDeg = diag.rollDeg,
                     pitchDeg = diag.pitchDeg,
                     screenLockEnabled = isLocked,
-                    tiltClickEnabled = settings.tiltClickEnabled,
+                    volumeMappingActive = settings.volumeButtonsEnabled && !settings.restoreNormalVolume,
+                    volumeUpLabel = settings.volumeUpAction.label,
+                    volumeDownLabel = settings.volumeDownAction.label,
                     onToggleLock = {
                         if (!isLocked) updateSettings { it.copy(screenLockEnabled = true) }
                     },
-                    onToggleTiltClick = {
-                        if (!isLocked) updateSettings { it.copy(tiltClickEnabled = !it.tiltClickEnabled) }
+                    onToggleVolumeMapping = {
+                        if (!isLocked) updateSettings { it.copy(restoreNormalVolume = !it.restoreNormalVolume) }
                     }
                 )
 
@@ -360,12 +370,11 @@ fun AirMouseScreen(
                     onDpiChange = { newDpi -> updateSettings { it.copy(dpi = newDpi) } }
                 )
 
-                TiltClickStatusStrip(
-                    enabled = settings.tiltClickEnabled,
-                    leftThresholdDeg = settings.leftTiltThresholdDeg,
-                    rightThresholdDeg = settings.rightTiltThresholdDeg,
-                    rollDeg = diag.rollDeg,
-                    gestureState = diag.tiltGestureState
+                VolumeMappingStrip(
+                    enabled = settings.volumeButtonsEnabled && !settings.restoreNormalVolume,
+                    holdToDrag = settings.volumeHoldToDrag,
+                    volUpLabel = settings.volumeUpAction.label,
+                    volDownLabel = settings.volumeDownAction.label
                 )
             }
 
@@ -474,61 +483,19 @@ private fun TouchGuardBanner(
 }
 
 @Composable
-private fun AirMouseModeSelector(
-    activeMode: AirMouseMode,
-    isLocked: Boolean,
-    onSelect: (AirMouseMode) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().alpha(if (isLocked) 0.5f else 1f),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        AirMouseMode.entries.forEach { mode ->
-            val selected = activeMode == mode
-            val icon: ImageVector = when (mode) {
-                AirMouseMode.TILT -> Icons.Outlined.ScreenRotation
-                AirMouseMode.GYRO -> Icons.AutoMirrored.Outlined.RotateRight
-                AirMouseMode.HYBRID -> Icons.Outlined.TouchApp
-            }
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (selected) NexusPrimary.copy(alpha = 0.16f) else NexusCard)
-                    .border(1.dp, if (selected) NexusPrimary else NexusBorder, RoundedCornerShape(12.dp))
-                    .clickable(enabled = !isLocked) { onSelect(mode) }
-                    .padding(vertical = 8.dp, horizontal = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Icon(icon, null, tint = if (selected) NexusPrimary else NexusTextSecondary, modifier = Modifier.size(18.dp))
-                Text(
-                    text = mode.title.replace(" Control", "\nControl"),
-                    color = if (selected) NexusPrimary else NexusTextPrimary,
-                    fontSize = 11.sp,
-                    lineHeight = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun MotionStatusAndOrientationPanel(
     runState: AirMouseRunState,
-    activeMode: AirMouseMode,
     dpi: Int,
     sensitivity: Float,
-    tiltCalibrated: Boolean,
     gyroCalibrated: Boolean,
     rollDeg: Float,
     pitchDeg: Float,
     screenLockEnabled: Boolean,
-    tiltClickEnabled: Boolean,
+    volumeMappingActive: Boolean,
+    volumeUpLabel: String,
+    volumeDownLabel: String,
     onToggleLock: () -> Unit,
-    onToggleTiltClick: () -> Unit
+    onToggleVolumeMapping: () -> Unit
 ) {
     val isRunning = runState == AirMouseRunState.RUNNING
     Row(
@@ -549,11 +516,11 @@ private fun MotionStatusAndOrientationPanel(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
             )
-            Text("Mode: ${activeMode.title.replace(" Control", "")}", color = NexusTextPrimary, fontSize = 11.sp)
+            Text("Mode: Gyroscope", color = NexusTextPrimary, fontSize = 11.sp)
             Text("DPI: $dpi (${String.format("%.1f", sensitivity)}x)", color = NexusTextPrimary, fontSize = 11.sp)
             Text(
-                text = "Cal: ${if (tiltCalibrated || gyroCalibrated) "Calibrated" else "Default"}",
-                color = if (tiltCalibrated || gyroCalibrated) NexusPrimary else NexusWarning,
+                text = "Cal: ${if (gyroCalibrated) "Calibrated" else "Default"}",
+                color = if (gyroCalibrated) NexusPrimary else NexusWarning,
                 fontSize = 10.sp
             )
         }
@@ -586,7 +553,7 @@ private fun MotionStatusAndOrientationPanel(
             }
         }
 
-        // Right: Screen Lock & Tilt-Click quick switches
+        // Right: Screen Lock & Volume Mapping quick switches
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
             Row(
                 modifier = Modifier
@@ -615,22 +582,60 @@ private fun MotionStatusAndOrientationPanel(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (tiltClickEnabled) NexusPrimary.copy(alpha = 0.16f) else NexusCard)
-                    .border(1.dp, if (tiltClickEnabled) NexusPrimary else NexusBorder, RoundedCornerShape(10.dp))
-                    .clickable(enabled = !screenLockEnabled) { onToggleTiltClick() }
+                    .background(if (volumeMappingActive) NexusPrimary.copy(alpha = 0.16f) else NexusCard)
+                    .border(1.dp, if (volumeMappingActive) NexusPrimary else NexusBorder, RoundedCornerShape(10.dp))
+                    .clickable(enabled = !screenLockEnabled) { onToggleVolumeMapping() }
                     .padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(Icons.Outlined.TouchApp, null, tint = if (tiltClickEnabled) NexusPrimary else NexusTextSecondary, modifier = Modifier.size(13.dp))
+                Icon(Icons.Outlined.VolumeUp, null, tint = if (volumeMappingActive) NexusPrimary else NexusTextSecondary, modifier = Modifier.size(13.dp))
                 Text(
-                    text = if (tiltClickEnabled) "Tilt Click ON" else "Tilt Click OFF",
-                    color = if (tiltClickEnabled) NexusPrimary else NexusTextSecondary,
+                    text = if (volumeMappingActive) "Vol Click ON" else "Normal Vol",
+                    color = if (volumeMappingActive) NexusPrimary else NexusTextSecondary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun VolumeMappingStrip(
+    enabled: Boolean,
+    holdToDrag: Boolean,
+    volUpLabel: String,
+    volDownLabel: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.55f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(NexusSurface)
+            .border(1.dp, if (enabled) NexusPrimary.copy(alpha = 0.4f) else NexusBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = if (enabled) "Vol+ → $volUpLabel" else "Volume Mapping Disabled",
+            color = if (enabled) NexusPrimary else NexusTextSecondary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = if (enabled) (if (holdToDrag) "Hold Drag" else "Single Click") else "Normal Volume",
+            color = NexusTextSecondary,
+            fontSize = 10.sp
+        )
+        Text(
+            text = if (enabled) "Vol− → $volDownLabel" else "",
+            color = NexusPrimary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 

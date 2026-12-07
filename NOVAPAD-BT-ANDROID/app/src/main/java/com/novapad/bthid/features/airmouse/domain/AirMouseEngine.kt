@@ -25,6 +25,7 @@ class AirMouseEngine(
     private val sensorManager = MotionSensorManager(context.applicationContext)
     private val mapper = CursorMovementMapper()
     private val tiltDetector = TiltClickGestureDetector()
+    private val volumeController = VolumeButtonMouseController()
     private val companionClient = HostCompanionClient()
     val calibrationManager = MotionCalibrationManager(settingsRepo)
 
@@ -49,7 +50,7 @@ class AirMouseEngine(
     private val _runState = MutableStateFlow(AirMouseRunState.STOPPED)
     val runState: StateFlow<AirMouseRunState> = _runState.asStateFlow()
 
-    private val _activeMode = MutableStateFlow(AirMouseMode.HYBRID)
+    private val _activeMode = MutableStateFlow(AirMouseMode.GYRO)
     val activeMode: StateFlow<AirMouseMode> = _activeMode.asStateFlow()
 
     private val _diagnostics = MutableStateFlow(
@@ -176,6 +177,7 @@ class AirMouseEngine(
         sensorManager.stop()
         mapper.reset()
         tiltDetector.reset()
+        releaseVolumeButtons()
         suppressCursorForTilt = false
         smoothX = 0f
         smoothY = 0f
@@ -298,6 +300,63 @@ class AirMouseEngine(
         hidController.setMouseButton(buttonIndex, pressed)
     }
 
+    fun releaseVolumeButtons() {
+        val outs = volumeController.releaseAll()
+        if (outs.isNotEmpty()) {
+            hidController.releaseMouseButtons()
+        }
+    }
+
+    fun handleVolumeKeyEvent(
+        isVolumeUp: Boolean,
+        isActionDown: Boolean,
+        repeatCount: Int,
+        isCanceled: Boolean,
+        isAirMouseScreenOpen: Boolean
+    ): Boolean {
+        val key = if (isVolumeUp) {
+            VolumeButtonMouseController.PhysicalKey.VOLUME_UP
+        } else {
+            VolumeButtonMouseController.PhysicalKey.VOLUME_DOWN
+        }
+        val act = if (isActionDown) {
+            VolumeButtonMouseController.KeyActionType.DOWN
+        } else {
+            VolumeButtonMouseController.KeyActionType.UP
+        }
+        val (consumed, outputs) = volumeController.handleKeyEvent(
+            key = key,
+            action = act,
+            repeatCount = repeatCount,
+            isCanceled = isCanceled,
+            isAirMouseActive = isAirMouseScreenOpen,
+            settings = _settings.value
+        )
+        outputs.forEach { out ->
+            when (out) {
+                is VolumeButtonMouseController.Output.MouseButton -> {
+                    hidController.setProfileMode(HidProfileMode.COMBO)
+                    hidController.acquireMouseSource(MouseInputSource.AIR_MOUSE)
+                    hidController.setMouseButton(out.buttonIndex, out.pressed)
+                }
+                is VolumeButtonMouseController.Output.ClickTap -> {
+                    hidController.setProfileMode(HidProfileMode.COMBO)
+                    hidController.acquireMouseSource(MouseInputSource.AIR_MOUSE)
+                    scope.launch {
+                        hidController.setMouseButton(out.buttonIndex, true)
+                        delay(35L)
+                        hidController.setMouseButton(out.buttonIndex, false)
+                    }
+                    _volumeClickEvents.tryEmit(out.buttonIndex)
+                }
+            }
+        }
+        return consumed
+    }
+
+    private val _volumeClickEvents = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    val volumeClickEvents: SharedFlow<Int> = _volumeClickEvents.asSharedFlow()
+
     fun releaseAllButtons() {
         hidController.releaseMouseButtons()
     }
@@ -358,8 +417,7 @@ class AirMouseEngine(
                 }
 
                 if (_runState.value != AirMouseRunState.RUNNING) return
-                val mode = _activeMode.value
-                if (mode == AirMouseMode.TILT || (mode == AirMouseMode.HYBRID && !sensorManager.availability.hasGyroscope)) {
+                if (!sensorManager.availability.hasGyroscope) {
                     processTiltQuaternion(q, timestampNs, accuracy)
                 }
             }
@@ -370,10 +428,7 @@ class AirMouseEngine(
                     handleCalibrationSample(latestQuat, latestGyro)
                 }
                 if (_runState.value != AirMouseRunState.RUNNING) return
-                val mode = _activeMode.value
-                if (mode == AirMouseMode.GYRO || mode == AirMouseMode.HYBRID) {
-                    processGyroscope(wx, wy, wz, timestampNs, accuracy)
-                }
+                processGyroscope(wx, wy, wz, timestampNs, accuracy)
             }
 
             override fun onGravityOrAccel(gx: Float, gy: Float, gz: Float, timestampNs: Long, accuracy: Int) {

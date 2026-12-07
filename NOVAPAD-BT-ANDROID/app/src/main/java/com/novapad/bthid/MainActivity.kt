@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -31,6 +32,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var soundPlayer: MechanicalSoundPlayer
     private lateinit var settings: NexusSettings
     private var hasBtPermissions by mutableStateOf(false)
+    private var volumeKeyInterceptor: ((KeyEvent) -> Boolean)? = null
+    private var focusLostCallback: (() -> Unit)? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -87,10 +90,23 @@ class MainActivity : ComponentActivity() {
                     onEnableBluetooth = {
                         enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
                     },
-                    onOrientationChanged = { applyOrientation(it) }
+                    onOrientationChanged = { applyOrientation(it) },
+                    onRegisterVolumeKeyInterceptor = { handler, onFocusLost ->
+                        volumeKeyInterceptor = handler
+                        focusLostCallback = onFocusLost
+                    }
                 )
             }
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (volumeKeyInterceptor?.invoke(event) == true) {
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun applyOrientation(mode: OrientationMode) {
@@ -135,6 +151,8 @@ class MainActivity : ComponentActivity() {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            focusLostCallback?.invoke()
         }
     }
 

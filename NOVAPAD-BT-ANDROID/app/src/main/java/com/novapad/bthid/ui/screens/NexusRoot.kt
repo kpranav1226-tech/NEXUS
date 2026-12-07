@@ -77,7 +77,8 @@ fun NexusRoot(
     onRequestPermissions: () -> Unit,
     onMakeDiscoverable: () -> Unit,
     onEnableBluetooth: () -> Unit,
-    onOrientationChanged: (OrientationMode) -> Unit
+    onOrientationChanged: (OrientationMode) -> Unit,
+    onRegisterVolumeKeyInterceptor: (((android.view.KeyEvent) -> Boolean)?, (() -> Unit)?) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val proToolsRepo = remember { ProToolsRepository(context.applicationContext, settings) }
@@ -98,6 +99,37 @@ fun NexusRoot(
         mutableStateOf(if (settings.hasCompletedOnboarding) NexusRoute.HOME else NexusRoute.ONBOARDING)
     }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    DisposableEffect(route) {
+        if (route == NexusRoute.AIR_MOUSE) {
+            onRegisterVolumeKeyInterceptor(
+                { ev ->
+                    val isUp = ev.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP
+                    val isDown = ev.action == android.view.KeyEvent.ACTION_DOWN
+                    val isUpOrCancel = ev.action == android.view.KeyEvent.ACTION_UP || ev.isCanceled
+                    if (!isDown && !isUpOrCancel) {
+                        false
+                    } else {
+                        airMouseEngine.handleVolumeKeyEvent(
+                            isVolumeUp = isUp,
+                            isActionDown = isDown,
+                            repeatCount = ev.repeatCount,
+                            isCanceled = ev.isCanceled,
+                            isAirMouseScreenOpen = true
+                        )
+                    }
+                },
+                { airMouseEngine.releaseVolumeButtons() }
+            )
+        } else {
+            airMouseEngine.releaseVolumeButtons()
+            onRegisterVolumeKeyInterceptor(null, null)
+        }
+        onDispose {
+            airMouseEngine.releaseVolumeButtons()
+            onRegisterVolumeKeyInterceptor(null, null)
+        }
+    }
 
     // Safety: Release any active inputs whenever orientation changes or screen leaves control surface
     DisposableEffect(isLandscape, route) {

@@ -41,6 +41,12 @@ class AirMouseSettingsRepository(private val context: Context) {
         val COMPANION_HOST = stringPreferencesKey("companion_host")
         val COMPANION_PORT = intPreferencesKey("companion_port")
         val COMPANION_TOKEN = stringPreferencesKey("companion_token")
+        val VOL_BTN_ENABLED = booleanPreferencesKey("vol_btn_enabled")
+        val VOL_UP_ACTION = stringPreferencesKey("vol_up_action")
+        val VOL_DOWN_ACTION = stringPreferencesKey("vol_down_action")
+        val VOL_RESTORE_NORMAL = booleanPreferencesKey("vol_restore_normal")
+        val VOL_HOLD_DRAG = booleanPreferencesKey("vol_hold_drag")
+        val VOL_HAPTIC = booleanPreferencesKey("vol_haptic")
 
         val TILT_CLICK_ENABLED = booleanPreferencesKey("tilt_click_enabled")
         val LEFT_TILT_DEG = floatPreferencesKey("left_tilt_deg")
@@ -120,7 +126,13 @@ class AirMouseSettingsRepository(private val context: Context) {
             autoStopOnDisconnect = p[Keys.AUTO_STOP_DISCONNECT] ?: true,
             companionHost = p[Keys.COMPANION_HOST] ?: "",
             companionPort = (p[Keys.COMPANION_PORT] ?: 51724).coerceIn(1024, 65535),
-            companionToken = p[Keys.COMPANION_TOKEN] ?: ""
+            companionToken = p[Keys.COMPANION_TOKEN] ?: "",
+            volumeButtonsEnabled = p[Keys.VOL_BTN_ENABLED] ?: true,
+            volumeUpAction = runCatching { VolumeButtonAction.valueOf(p[Keys.VOL_UP_ACTION] ?: VolumeButtonAction.LEFT_CLICK.name) }.getOrDefault(VolumeButtonAction.LEFT_CLICK),
+            volumeDownAction = runCatching { VolumeButtonAction.valueOf(p[Keys.VOL_DOWN_ACTION] ?: VolumeButtonAction.RIGHT_CLICK.name) }.getOrDefault(VolumeButtonAction.RIGHT_CLICK),
+            restoreNormalVolume = p[Keys.VOL_RESTORE_NORMAL] ?: false,
+            volumeHoldToDrag = p[Keys.VOL_HOLD_DRAG] ?: false,
+            volumeHapticFeedback = p[Keys.VOL_HAPTIC] ?: true
         )
     }
 
@@ -184,7 +196,13 @@ class AirMouseSettingsRepository(private val context: Context) {
                 autoStopOnDisconnect = prefs[Keys.AUTO_STOP_DISCONNECT] ?: true,
                 companionHost = prefs[Keys.COMPANION_HOST] ?: "",
                 companionPort = (prefs[Keys.COMPANION_PORT] ?: 51724).coerceIn(1024, 65535),
-                companionToken = prefs[Keys.COMPANION_TOKEN] ?: ""
+                companionToken = prefs[Keys.COMPANION_TOKEN] ?: "",
+                volumeButtonsEnabled = prefs[Keys.VOL_BTN_ENABLED] ?: true,
+                volumeUpAction = runCatching { VolumeButtonAction.valueOf(prefs[Keys.VOL_UP_ACTION] ?: VolumeButtonAction.LEFT_CLICK.name) }.getOrDefault(VolumeButtonAction.LEFT_CLICK),
+                volumeDownAction = runCatching { VolumeButtonAction.valueOf(prefs[Keys.VOL_DOWN_ACTION] ?: VolumeButtonAction.RIGHT_CLICK.name) }.getOrDefault(VolumeButtonAction.RIGHT_CLICK),
+                restoreNormalVolume = prefs[Keys.VOL_RESTORE_NORMAL] ?: false,
+                volumeHoldToDrag = prefs[Keys.VOL_HOLD_DRAG] ?: false,
+                volumeHapticFeedback = prefs[Keys.VOL_HAPTIC] ?: true
             )
             val next = transform(current)
             prefs[Keys.AIR_MOUSE_ENABLED] = next.airMouseEnabled
@@ -222,6 +240,12 @@ class AirMouseSettingsRepository(private val context: Context) {
             prefs[Keys.COMPANION_HOST] = next.companionHost.trim()
             prefs[Keys.COMPANION_PORT] = next.companionPort.coerceIn(1024, 65535)
             prefs[Keys.COMPANION_TOKEN] = next.companionToken.trim()
+            prefs[Keys.VOL_BTN_ENABLED] = next.volumeButtonsEnabled
+            prefs[Keys.VOL_UP_ACTION] = next.volumeUpAction.name
+            prefs[Keys.VOL_DOWN_ACTION] = next.volumeDownAction.name
+            prefs[Keys.VOL_RESTORE_NORMAL] = next.restoreNormalVolume
+            prefs[Keys.VOL_HOLD_DRAG] = next.volumeHoldToDrag
+            prefs[Keys.VOL_HAPTIC] = next.volumeHapticFeedback
         }
     }
 

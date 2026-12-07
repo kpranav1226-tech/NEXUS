@@ -100,6 +100,34 @@ fun AirMouseSettingsScreen(
         AirToggleRow("Invert X Axis", settings.invertX) { v -> update { it.copy(invertX = v) } }
         AirToggleRow("Invert Y Axis", settings.invertY) { v -> update { it.copy(invertY = v) } }
 
+        // ── Volume Button Controls ────────────────────────────────────────
+        SectionLabel("VOLUME BUTTON CONTROLS")
+        AirToggleRow("Enable Volume Button Mouse Controls", settings.volumeButtonsEnabled) { v -> update { it.copy(volumeButtonsEnabled = v) } }
+        AirToggleRow("Restore Normal Volume Behaviour", settings.restoreNormalVolume) { v -> update { it.copy(restoreNormalVolume = v) } }
+        AirToggleRow("Press-and-Hold Drag Mode", settings.volumeHoldToDrag) { v -> update { it.copy(volumeHoldToDrag = v) } }
+        AirToggleRow("Volume Button Haptic Feedback", settings.volumeHapticFeedback) { v -> update { it.copy(volumeHapticFeedback = v) } }
+        VolumeActionSelector("Volume Up Action", settings.volumeUpAction) { act -> update { it.copy(volumeUpAction = act) } }
+        VolumeActionSelector("Volume Down Action", settings.volumeDownAction) { act -> update { it.copy(volumeDownAction = act) } }
+        OutlinedButton(
+            onClick = {
+                update {
+                    it.copy(
+                        volumeButtonsEnabled = true,
+                        volumeUpAction = VolumeButtonAction.LEFT_CLICK,
+                        volumeDownAction = VolumeButtonAction.RIGHT_CLICK,
+                        restoreNormalVolume = false,
+                        volumeHoldToDrag = false,
+                        volumeHapticFeedback = true
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            border = BorderStroke(1.dp, NexusBorder),
+            shape = RoundedCornerShape(10.dp)
+        ) {
+            Text("Reset Volume Mapping", color = NexusWarning, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+
         // ── Tilt Click ────────────────────────────────────────────────────
         SectionLabel("TILT CLICK (GESTURE CLICK)")
         AirToggleRow("Enable Tilt-to-Click", settings.tiltClickEnabled) { v -> update { it.copy(tiltClickEnabled = v) } }
@@ -245,6 +273,43 @@ fun AirMouseSettingsScreen(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text("Reset", color = NexusTextPrimary, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VolumeActionSelector(title: String, selected: VolumeButtonAction, onSelect: (VolumeButtonAction) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(NexusCard)
+            .border(1.dp, NexusBorder, RoundedCornerShape(12.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(title, color = NexusTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            VolumeButtonAction.entries.forEach { act ->
+                val isSel = act == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSel) NexusPrimary.copy(alpha = 0.2f) else NexusSurface)
+                        .border(1.dp, if (isSel) NexusPrimary else NexusBorder, RoundedCornerShape(8.dp))
+                        .clickable { onSelect(act) }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = act.label.replace(" Click", ""),
+                        color = if (isSel) NexusPrimary else NexusTextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
