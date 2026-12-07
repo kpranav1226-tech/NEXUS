@@ -1,0 +1,13 @@
+{
+  "token": "rDZi0Uq2VMxOey8NXLzTCgCbkthOD1X6",
+  "createdAt": 1796654433,
+  "devices": {
+    "test-phone": {
+      "deviceId": "test-phone",
+      "deviceName": "Galaxy S24",
+      "pairedAt": 1796654632,
+      "lastSeenAt": 1796654666,
+      "revoked": true
+    }
+  }
+}

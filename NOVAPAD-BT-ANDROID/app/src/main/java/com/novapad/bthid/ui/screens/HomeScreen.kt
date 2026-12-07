@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.BluetoothConnected
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Keyboard
@@ -59,6 +60,7 @@ fun HomeScreen(
     onOpenDevices: () -> Unit,
     onOpenProfiles: () -> Unit,
     onOpenProTools: () -> Unit,
+    onOpenPcMonitor: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val connState by hidController.connectionState.collectAsState()
@@ -276,6 +278,12 @@ fun HomeScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            QuickActionTile(
+                label = "PC Monitor",
+                icon = Icons.Outlined.Computer,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenPcMonitor
+            )
             QuickActionTile(
                 label = "Pro Tools",
                 icon = Icons.Outlined.DashboardCustomize,

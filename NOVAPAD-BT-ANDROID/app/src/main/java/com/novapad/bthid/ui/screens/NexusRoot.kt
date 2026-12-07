@@ -65,7 +65,8 @@ enum class NexusRoute {
     AIR_MOUSE_CALIBRATION,
     AIR_MOUSE_DIAGNOSTICS,
     NAVIGATION_LAYOUT,
-    TOUCHPAD_GESTURES
+    TOUCHPAD_GESTURES,
+    PC_MONITOR
 }
 
 @Composable
@@ -88,10 +89,19 @@ fun NexusRoot(
     val gestureRepo = remember { GestureSettingsRepository(context.applicationContext) }
     val navLayoutRepo = remember { NavigationLayoutRepository(context.applicationContext) }
     val navLayoutSettings by navLayoutRepo.settings.collectAsState()
+    val pcMonitorRepo = remember { com.novapad.bthid.features.pcmonitor.PcMonitorRepository(context.applicationContext) }
+    val pcMonitorClient = remember {
+        val devId = android.provider.Settings.Secure.getString(
+            context.contentResolver,
+            android.provider.Settings.Secure.ANDROID_ID
+        ) ?: "nexus-android"
+        com.novapad.bthid.features.pcmonitor.PcMonitorClient(deviceId = devId)
+    }
 
     DisposableEffect(Unit) {
         onDispose {
             airMouseEngine.cleanup()
+            pcMonitorClient.disconnect()
         }
     }
 
@@ -213,6 +223,8 @@ fun NexusRoot(
                     gestureRepo = gestureRepo,
                     navLayoutRepo = navLayoutRepo,
                     navLayoutSettings = navLayoutSettings,
+                    pcMonitorRepo = pcMonitorRepo,
+                    pcMonitorClient = pcMonitorClient,
                     hasPermissions = hasPermissions,
                     onRequestPermissions = onRequestPermissions,
                     onMakeDiscoverable = onMakeDiscoverable,
@@ -241,6 +253,8 @@ private fun NexusScreenContent(
     gestureRepo: GestureSettingsRepository,
     navLayoutRepo: NavigationLayoutRepository,
     navLayoutSettings: NavigationLayoutSettings,
+    pcMonitorRepo: com.novapad.bthid.features.pcmonitor.PcMonitorRepository,
+    pcMonitorClient: com.novapad.bthid.features.pcmonitor.PcMonitorClient,
     hasPermissions: Boolean,
     onRequestPermissions: () -> Unit,
     onMakeDiscoverable: () -> Unit,
@@ -274,6 +288,7 @@ private fun NexusScreenContent(
             onOpenDevices = { onNavigate(NexusRoute.DEVICES) },
             onOpenProfiles = { onNavigate(NexusRoute.MACRO_STUDIO) },
             onOpenProTools = { onNavigate(NexusRoute.PRO_TOOLS) },
+            onOpenPcMonitor = { onNavigate(NexusRoute.PC_MONITOR) },
             onOpenSettings = { onNavigate(NexusRoute.SETTINGS) }
         )
         NexusRoute.DEVICES -> DevicesScreen(
@@ -464,6 +479,11 @@ private fun NexusScreenContent(
             repo = gestureRepo,
             hidController = hidController,
             onBack = { onNavigate(NexusRoute.MOUSE) }
+        )
+        NexusRoute.PC_MONITOR -> com.novapad.bthid.features.pcmonitor.PcMonitorRootScreen(
+            repository = pcMonitorRepo,
+            client = pcMonitorClient,
+            onBack = { onNavigate(NexusRoute.HOME) }
         )
     }
 }
