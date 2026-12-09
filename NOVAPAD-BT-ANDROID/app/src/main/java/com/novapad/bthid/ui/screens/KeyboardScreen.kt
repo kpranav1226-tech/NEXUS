@@ -358,11 +358,21 @@ fun KeyboardScreen(
             }
         )
 
+        if (!isLandscape) {
+            Spacer(modifier = Modifier.weight(1f))
+        }
+
         // ── Active Keyboard Mode Body (Adaptive Portrait vs Landscape) ──
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .then(
+                    if (!isLandscape) {
+                        Modifier.wrapContentHeight()
+                    } else {
+                        Modifier.weight(1f)
+                    }
+                )
                 .clip(RoundedCornerShape(10.dp))
                 .background(LaptopKeyboardColors.KeyboardFrame)
                 .border(1.dp, LaptopKeyboardColors.FrameBorder, RoundedCornerShape(10.dp))
@@ -747,7 +757,7 @@ private fun PortraitQwertyBody(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         // Compact modifier & navigation accessory strip
@@ -800,7 +810,7 @@ private fun PortraitQwertyBody(
 
         if (!symbolsMode) {
             // Row 1: Q W E R T Y U I O P
-            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().height(50.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 qwertyRow1.forEach { k ->
                     val label = if (shiftVisual) k.label.uppercase() else k.label
                     NexusMechKey(
@@ -815,7 +825,7 @@ private fun PortraitQwertyBody(
             }
 
             // Row 2: A S D F G H J K L (centered smartphone ergonomics)
-            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().height(50.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Spacer(modifier = Modifier.weight(0.45f))
                 qwertyRow2.forEach { k ->
                     val label = if (shiftVisual) k.label.uppercase() else k.label
@@ -832,7 +842,7 @@ private fun PortraitQwertyBody(
             }
 
             // Row 3: Shift + Z X C V B N M + Backspace
-            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().height(50.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 NexusMechKey(
                     label = "⇧",
                     role = LaptopKeyRole.MODIFIER,
@@ -863,7 +873,7 @@ private fun PortraitQwertyBody(
             }
         } else {
             // ?123 Row 1: 1..0
-            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().height(50.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 symRow1.forEach { s ->
                     NexusMechKey(
                         label = s.label,
@@ -877,7 +887,7 @@ private fun PortraitQwertyBody(
             }
 
             // ?123 Row 2: - / : ; ( ) $ & @ "
-            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().height(50.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 symRow2.forEach { s ->
                     NexusMechKey(
                         label = s.label,
@@ -891,7 +901,7 @@ private fun PortraitQwertyBody(
             }
 
             // ?123 Row 3: Home + # % * + = ! ? + Backspace
-            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().height(50.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 NexusMechKey(
                     label = "Home",
                     role = LaptopKeyRole.MODIFIER,
@@ -922,7 +932,7 @@ private fun PortraitQwertyBody(
         }
 
         // Row 4: ?123/ABC + , + Fn + Space + . + Enter
-        Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().height(50.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             NexusToggleKey(
                 label = if (symbolsMode) "ABC" else "?123",
                 active = symbolsMode,
