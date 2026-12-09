@@ -100,6 +100,7 @@ import kotlin.math.roundToInt
 fun PcMonitorRootScreen(
     repository: PcMonitorRepository,
     client: PcMonitorClient,
+    initialTab: PcMonitorTab = PcMonitorTab.OVERVIEW,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -109,7 +110,7 @@ fun PcMonitorRootScreen(
     val uiState by client.uiState.collectAsState()
     val scope = rememberCoroutineScope()
 
-    var selectedTab by remember { mutableStateOf(PcMonitorTab.OVERVIEW) }
+    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     var showCameraScanner by remember { mutableStateOf(false) }
     var showQrOrManualDialog by remember { mutableStateOf(false) }
     var manualDialogInitialMode by remember { mutableStateOf(false) }

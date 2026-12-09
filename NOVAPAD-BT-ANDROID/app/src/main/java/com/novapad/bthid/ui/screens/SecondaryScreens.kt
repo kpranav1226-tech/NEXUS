@@ -43,7 +43,8 @@ fun DevicesScreen(
     hasPermissions: Boolean,
     onRequestPermissions: () -> Unit,
     onMakeDiscoverable: () -> Unit,
-    onEnableBluetooth: () -> Unit
+    onEnableBluetooth: () -> Unit,
+    onBack: () -> Unit = {}
 ) {
     val profileMode by hidController.profileMode.collectAsState()
     val connectedDevice by hidController.connectedDevice.collectAsState()
@@ -57,7 +58,15 @@ fun DevicesScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Devices", color = NexusTextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = NexusTextPrimary)
+            }
+            Text("Devices", color = NexusTextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
         Text(statusMessage, color = NexusTextSecondary, fontSize = 12.sp)
 
         // HID Profile Selector
@@ -242,6 +251,7 @@ fun SettingsScreen(
     onOpenThemeStudio: () -> Unit = {},
     onOpenMonitoring: () -> Unit = {},
     onOpenMouseSettings: () -> Unit,
+    onOpenAirMouseSettings: () -> Unit = {},
     onOpenKeyboardSettings: () -> Unit,
     onOpenGamepadSettings: () -> Unit,
     onOpenNavigationLayout: () -> Unit,
@@ -259,9 +269,9 @@ fun SettingsScreen(
 
         SettingsNavRow("Appearance", "Themes, dark mode, accent & textures", Icons.Outlined.Palette, onOpenThemeStudio)
         SettingsNavRow("Connection", "QR pairing, Wi-Fi Direct, USB, Bluetooth", Icons.Outlined.Wifi, onOpenConnections)
-        SettingsNavRow("Notifications & Alerts", "Connection & hardware alert thresholds", Icons.Outlined.Notifications, onOpenMonitoring)
-        SettingsNavRow("Control Settings", "Touchpad sensitivity, gestures, Air Mouse", Icons.Outlined.SportsEsports, onOpenMouseSettings)
-        SettingsNavRow("Monitoring", "Refresh rate, graph history & metrics", Icons.Outlined.Analytics, onOpenMonitoring)
+        SettingsNavRow("Monitoring & Alerts", "Refresh rate, graph history & alert thresholds", Icons.Outlined.Analytics, onOpenMonitoring)
+        SettingsNavRow("Mouse & Touchpad", "Cursor sensitivity, scroll & multi-finger gestures", Icons.Outlined.Mouse, onOpenMouseSettings)
+        SettingsNavRow("Air Mouse Settings", "Gyro DPI, volume click, stabilization & profiles", Icons.Outlined.ScreenRotation, onOpenAirMouseSettings)
         SettingsNavRow("Privacy & Security", "Trusted devices, TLS & revocation", Icons.Outlined.Security, onOpenConnectionDiagnostics)
         SettingsNavRow("Keyboard Settings", "Mechanical sound, macros & cursor", Icons.Outlined.Keyboard, onOpenKeyboardSettings)
         SettingsNavRow("Controller Layout", "Gamepad deadzone, curves, compatibility", Icons.Outlined.Gamepad, onOpenGamepadSettings)
@@ -293,47 +303,6 @@ fun SettingsScreen(
                 },
                 colors = SwitchDefaults.colors(checkedThumbColor = NexusBackground, checkedTrackColor = NexusPrimary)
             )
-        }
-
-        // Theme Selector (Dark / Light / System)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(NexusCard)
-                .border(1.dp, NexusBorder, RoundedCornerShape(14.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Outlined.Palette, null, tint = NexusPrimary)
-                Text("Theme", color = NexusTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ThemeMode.entries.forEach { mode ->
-                    val selected = settings.themeMode == mode
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) NexusPrimary else NexusSurface)
-                            .border(1.dp, if (selected) NexusPrimary else NexusBorder, RoundedCornerShape(10.dp))
-                            .clickable {
-                                settings.themeMode = mode
-                                settings.save()
-                            }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = mode.label,
-                            color = if (selected) NexusBackground else NexusTextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
         }
 
         // Orientation Lock Selector

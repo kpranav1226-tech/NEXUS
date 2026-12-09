@@ -35,6 +35,7 @@ import com.novapad.bthid.ui.theme.NexusTextSecondary
 @Composable
 fun ToolsDirectoryScreen(
     onOpenMonitor: () -> Unit,
+    onOpenMyPc: () -> Unit = onOpenMonitor,
     onOpenAutomation: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenConnectionDoctor: () -> Unit,
@@ -81,9 +82,9 @@ fun ToolsDirectoryScreen(
             )
             NexusActionRowCard(
                 title = "Health Center",
-                subtitle = "Inspect PC subsystem health & alerts",
+                subtitle = "Inspect PC subsystem health, hardware & status",
                 icon = Icons.Outlined.HealthAndSafety,
-                onClick = onOpenMonitor
+                onClick = onOpenMyPc
             )
             NexusActionRowCard(
                 title = "Automation",

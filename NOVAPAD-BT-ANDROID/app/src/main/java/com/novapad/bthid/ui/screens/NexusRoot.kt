@@ -50,7 +50,6 @@ enum class NexusRoute {
     ONBOARDING,
     HOME,
     DEVICES,
-    PROFILES,
     SETTINGS,
     MOUSE,
     KEYBOARD,
@@ -71,6 +70,7 @@ enum class NexusRoute {
     NAVIGATION_LAYOUT,
     TOUCHPAD_GESTURES,
     PC_MONITOR,
+    PC_MONITOR_SETTINGS,
     CONNECTIONS,
     CONNECTION_DIAGNOSTICS,
     CONTROL_HUB,
@@ -387,15 +387,8 @@ private fun NexusScreenContent(
             hasPermissions = hasPermissions,
             onRequestPermissions = onRequestPermissions,
             onMakeDiscoverable = onMakeDiscoverable,
-            onEnableBluetooth = onEnableBluetooth
-        )
-        NexusRoute.PROFILES -> ProfilesMacrosScreen(
-            settings = settings,
-            hidController = hidController,
-            onRunMacro = { macro ->
-                hidController.setProfileMode(HidProfileMode.COMBO)
-                hidController.sendKeyTap(macro.keyCode, macro.modifier)
-            }
+            onEnableBluetooth = onEnableBluetooth,
+            onBack = onNavigateBack
         )
         NexusRoute.SETTINGS -> SettingsScreen(
             settings = settings,
@@ -404,8 +397,9 @@ private fun NexusScreenContent(
             onOpenConnections = { onNavigate(NexusRoute.CONNECTIONS) },
             onOpenConnectionDiagnostics = { onNavigate(NexusRoute.CONNECTION_DIAGNOSTICS) },
             onOpenThemeStudio = { onNavigate(NexusRoute.THEME_STUDIO) },
-            onOpenMonitoring = { onNavigate(NexusRoute.PC_MONITOR) },
+            onOpenMonitoring = { onNavigate(NexusRoute.PC_MONITOR_SETTINGS) },
             onOpenMouseSettings = { onNavigate(NexusRoute.MOUSE_SETTINGS) },
+            onOpenAirMouseSettings = { onNavigate(NexusRoute.AIR_MOUSE_SETTINGS) },
             onOpenKeyboardSettings = { onNavigate(NexusRoute.KEYBOARD_SETTINGS) },
             onOpenGamepadSettings = { onNavigate(NexusRoute.GAMEPAD_SETTINGS) },
             onOpenNavigationLayout = { onNavigate(NexusRoute.NAVIGATION_LAYOUT) },
@@ -580,6 +574,12 @@ private fun NexusScreenContent(
             client = pcMonitorClient,
             onBack = onNavigateBack
         )
+        NexusRoute.PC_MONITOR_SETTINGS -> com.novapad.bthid.features.pcmonitor.PcMonitorRootScreen(
+            repository = pcMonitorRepo,
+            client = pcMonitorClient,
+            initialTab = com.novapad.bthid.features.pcmonitor.PcMonitorTab.SETTINGS,
+            onBack = onNavigateBack
+        )
         NexusRoute.CONNECTIONS -> com.novapad.bthid.features.connections.ConnectionDashboardScreen(
             manager = universalConnectionManager,
             onOpenBluetoothDevices = { onNavigate(NexusRoute.DEVICES) },
@@ -602,6 +602,7 @@ private fun NexusScreenContent(
         )
         NexusRoute.TOOLS_DIR -> ToolsDirectoryScreen(
             onOpenMonitor = { onNavigate(NexusRoute.PC_MONITOR) },
+            onOpenMyPc = { onNavigate(NexusRoute.MY_PC) },
             onOpenAutomation = { onNavigate(NexusRoute.AUTOMATION) },
             onOpenDiagnostics = { onNavigate(NexusRoute.CONNECTION_DIAGNOSTICS) },
             onOpenConnectionDoctor = { onNavigate(NexusRoute.CONNECTION_DOCTOR) },
