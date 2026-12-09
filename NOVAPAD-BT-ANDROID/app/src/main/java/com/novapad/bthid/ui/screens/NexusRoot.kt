@@ -68,7 +68,12 @@ enum class NexusRoute {
     TOUCHPAD_GESTURES,
     PC_MONITOR,
     CONNECTIONS,
-    CONNECTION_DIAGNOSTICS
+    CONNECTION_DIAGNOSTICS,
+    CONTROL_HUB,
+    TOOLS_DIR,
+    MY_PC,
+    AUTOMATION,
+    THEME_STUDIO
 }
 
 @Composable
@@ -91,6 +96,11 @@ fun NexusRoot(
     val gestureRepo = remember { GestureSettingsRepository(context.applicationContext) }
     val navLayoutRepo = remember { NavigationLayoutRepository(context.applicationContext) }
     val navLayoutSettings by navLayoutRepo.settings.collectAsState()
+    val themeRepo = remember { ThemeRepository(context.applicationContext) }
+    val themeState by themeRepo.stateFlow.collectAsState(initial = ThemeCustomizationState())
+    LaunchedEffect(themeState) {
+        NexusThemeRuntime.applyState(themeState)
+    }
     val pcMonitorRepo = remember { com.novapad.bthid.features.pcmonitor.PcMonitorRepository(context.applicationContext) }
     val pcMonitorClient = remember {
         val devId = android.provider.Settings.Secure.getString(
@@ -182,7 +192,13 @@ fun NexusRoot(
         route = NexusRoute.GAMEPAD
     }
 
-    val isHubRoute = route in setOf(NexusRoute.HOME, NexusRoute.DEVICES, NexusRoute.PROFILES, NexusRoute.SETTINGS)
+    val isHubRoute = route in setOf(
+        NexusRoute.HOME,
+        NexusRoute.PC_MONITOR,
+        NexusRoute.CONTROL_HUB,
+        NexusRoute.TOOLS_DIR,
+        NexusRoute.SETTINGS
+    )
 
     val activePanel = when (route) {
         NexusRoute.MOUSE -> NavPanelId.MOUSE
@@ -237,6 +253,7 @@ fun NexusRoot(
                     pcMonitorRepo = pcMonitorRepo,
                     pcMonitorClient = pcMonitorClient,
                     universalConnectionManager = universalConnectionManager,
+                    themeRepo = themeRepo,
                     hasPermissions = hasPermissions,
                     onRequestPermissions = onRequestPermissions,
                     onMakeDiscoverable = onMakeDiscoverable,
@@ -268,6 +285,7 @@ private fun NexusScreenContent(
     pcMonitorRepo: com.novapad.bthid.features.pcmonitor.PcMonitorRepository,
     pcMonitorClient: com.novapad.bthid.features.pcmonitor.PcMonitorClient,
     universalConnectionManager: com.novapad.bthid.core.connections.UniversalConnectionManager,
+    themeRepo: ThemeRepository,
     hasPermissions: Boolean,
     onRequestPermissions: () -> Unit,
     onMakeDiscoverable: () -> Unit,
@@ -291,18 +309,18 @@ private fun NexusScreenContent(
         )
         NexusRoute.HOME -> HomeScreen(
             hidController = hidController,
+            monitorClient = pcMonitorClient,
+            userName = "Pranav",
             hasPermissions = hasPermissions,
             navPanelOrder = navLayoutSettings.order,
             onRequestPermissions = onRequestPermissions,
-            onOpenMouse = onOpenMouse,
-            onOpenAirMouse = onOpenAirMouse,
-            onOpenKeyboard = onOpenKeyboard,
-            onOpenGamepad = onOpenGamepad,
-            onOpenDevices = { onNavigate(NexusRoute.DEVICES) },
-            onOpenProfiles = { onNavigate(NexusRoute.MACRO_STUDIO) },
-            onOpenProTools = { onNavigate(NexusRoute.PRO_TOOLS) },
-            onOpenPcMonitor = { onNavigate(NexusRoute.PC_MONITOR) },
-            onOpenSettings = { onNavigate(NexusRoute.SETTINGS) }
+            onOpenControl = { onNavigate(NexusRoute.CONTROL_HUB) },
+            onOpenMyPc = { onNavigate(NexusRoute.MY_PC) },
+            onOpenAutomation = { onNavigate(NexusRoute.AUTOMATION) },
+            onOpenTools = { onNavigate(NexusRoute.TOOLS_DIR) },
+            onOpenMonitor = { onNavigate(NexusRoute.PC_MONITOR) },
+            onOpenConnections = { onNavigate(NexusRoute.CONNECTIONS) },
+            onOpenThemeStudio = { onNavigate(NexusRoute.THEME_STUDIO) }
         )
         NexusRoute.DEVICES -> DevicesScreen(
             hidController = hidController,
@@ -325,6 +343,8 @@ private fun NexusScreenContent(
             onOpenDevices = { onNavigate(NexusRoute.DEVICES) },
             onOpenConnections = { onNavigate(NexusRoute.CONNECTIONS) },
             onOpenConnectionDiagnostics = { onNavigate(NexusRoute.CONNECTION_DIAGNOSTICS) },
+            onOpenThemeStudio = { onNavigate(NexusRoute.THEME_STUDIO) },
+            onOpenMonitoring = { onNavigate(NexusRoute.PC_MONITOR) },
             onOpenMouseSettings = { onNavigate(NexusRoute.MOUSE_SETTINGS) },
             onOpenKeyboardSettings = { onNavigate(NexusRoute.KEYBOARD_SETTINGS) },
             onOpenGamepadSettings = { onNavigate(NexusRoute.GAMEPAD_SETTINGS) },
@@ -511,6 +531,39 @@ private fun NexusScreenContent(
             manager = universalConnectionManager,
             onBack = { onNavigate(NexusRoute.CONNECTIONS) }
         )
+        NexusRoute.CONTROL_HUB -> ControlHubScreen(
+            hidController = hidController,
+            monitorClient = pcMonitorClient,
+            onOpenTouchpad = onOpenMouse,
+            onOpenKeyboard = onOpenKeyboard,
+            onOpenAirMouse = onOpenAirMouse,
+            onOpenGamepad = onOpenGamepad,
+            onOpenMyPc = { onNavigate(NexusRoute.MY_PC) }
+        )
+        NexusRoute.TOOLS_DIR -> ToolsDirectoryScreen(
+            onOpenMonitor = { onNavigate(NexusRoute.PC_MONITOR) },
+            onOpenAutomation = { onNavigate(NexusRoute.AUTOMATION) },
+            onOpenDiagnostics = { onNavigate(NexusRoute.CONNECTION_DIAGNOSTICS) },
+            onOpenConnectionDoctor = { onNavigate(NexusRoute.CONNECTION_DOCTOR) },
+            onOpenDevices = { onNavigate(NexusRoute.CONNECTIONS) },
+            onOpenProTools = { onNavigate(NexusRoute.PRO_TOOLS) },
+            onOpenMacros = { onNavigate(NexusRoute.MACRO_STUDIO) }
+        )
+        NexusRoute.MY_PC -> MyPcScreen(
+            monitorClient = pcMonitorClient,
+            onOpenMonitor = { onNavigate(NexusRoute.PC_MONITOR) },
+            onOpenConnections = { onNavigate(NexusRoute.CONNECTIONS) },
+            onBack = { onNavigate(NexusRoute.HOME) }
+        )
+        NexusRoute.AUTOMATION -> AutomationScreen(
+            hidController = hidController,
+            onOpenMacroStudio = { onNavigate(NexusRoute.MACRO_STUDIO) },
+            onBack = { onNavigate(NexusRoute.HOME) }
+        )
+        NexusRoute.THEME_STUDIO -> ThemeStudioScreen(
+            themeRepo = themeRepo,
+            onBack = { onNavigate(NexusRoute.SETTINGS) }
+        )
     }
 }
 
@@ -528,10 +581,10 @@ private fun PortraitBottomBar(
         horizontalArrangement = Arrangement.SpaceAround,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BottomNavItem("Overview", Icons.Outlined.Home, currentRoute == NexusRoute.HOME) { onSelect(NexusRoute.HOME) }
-        BottomNavItem("Control", Icons.Outlined.Mouse, currentRoute == NexusRoute.MOUSE) { onSelect(NexusRoute.MOUSE) }
-        BottomNavItem("Monitor", Icons.Outlined.Computer, currentRoute == NexusRoute.PC_MONITOR) { onSelect(NexusRoute.PC_MONITOR) }
-        BottomNavItem("Tools", Icons.Outlined.DashboardCustomize, currentRoute == NexusRoute.PRO_TOOLS) { onSelect(NexusRoute.PRO_TOOLS) }
+        BottomNavItem("Home", Icons.Outlined.Home, currentRoute == NexusRoute.HOME) { onSelect(NexusRoute.HOME) }
+        BottomNavItem("Monitor", Icons.Outlined.Analytics, currentRoute == NexusRoute.PC_MONITOR) { onSelect(NexusRoute.PC_MONITOR) }
+        BottomNavItem("Control", Icons.Outlined.SportsEsports, currentRoute == NexusRoute.CONTROL_HUB) { onSelect(NexusRoute.CONTROL_HUB) }
+        BottomNavItem("Tools", Icons.Outlined.DashboardCustomize, currentRoute == NexusRoute.TOOLS_DIR) { onSelect(NexusRoute.TOOLS_DIR) }
         BottomNavItem("Settings", Icons.Outlined.Settings, currentRoute == NexusRoute.SETTINGS) { onSelect(NexusRoute.SETTINGS) }
     }
 }

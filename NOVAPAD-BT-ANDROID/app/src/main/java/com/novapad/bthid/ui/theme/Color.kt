@@ -6,41 +6,49 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 
 /**
- * NEXUS Hardware-Inspired Neutral Ramp (Unslopped: quiet matte graphite chrome,
- * hairline borders, and a single restrained signal-green accent).
+ * Live design tokens backed by NexusThemeRuntime (defaulting to NEXUS Dark).
  */
 var NexusIsLightTheme by mutableStateOf(false)
 
 val NexusPrimary: Color
-    get() = if (NexusIsLightTheme) Color(0xFF15803D) else Color(0xFF39FF14)
+    get() = NexusThemeRuntime.activePalette.primaryAccent
 
 val NexusSecondary: Color
-    get() = if (NexusIsLightTheme) Color(0xFF166534) else Color(0xFF38BDF8)
+    get() = NexusThemeRuntime.activePalette.secondaryAccent
+
+val NexusGraphAccent: Color
+    get() = NexusThemeRuntime.activePalette.graphAccent
 
 val NexusBackground: Color
-    get() = if (NexusIsLightTheme) Color(0xFFF5F6F5) else Color(0xFF080808)
+    get() = NexusThemeRuntime.activePalette.background
 
 val NexusSurface: Color
-    get() = if (NexusIsLightTheme) Color(0xFFFFFFFF) else Color(0xFF111214)
+    get() = NexusThemeRuntime.activePalette.surface
 
 val NexusCard: Color
-    get() = if (NexusIsLightTheme) Color(0xFFECEFED) else Color(0xFF1A1A1A)
+    get() = NexusThemeRuntime.activePalette.card
+
+val NexusElevatedCard: Color
+    get() = NexusThemeRuntime.activePalette.elevatedCard
 
 val NexusBorder: Color
-    get() = if (NexusIsLightTheme) Color(0xFF0A140B).copy(alpha = 0.10f) else Color(0xFF2C3038)
+    get() = NexusThemeRuntime.activePalette.border
 
 val NexusTextPrimary: Color
-    get() = if (NexusIsLightTheme) Color(0xFF111412) else Color(0xFFFFFFFF)
+    get() = NexusThemeRuntime.activePalette.textPrimary
 
 val NexusTextSecondary: Color
-    get() = if (NexusIsLightTheme) Color(0xFF566058) else Color(0xFF9AA6B2)
+    get() = NexusThemeRuntime.activePalette.textSecondary
 
-val NexusError = Color(0xFFEF4444)
-val NexusWarning = Color(0xFFF59E0B)
+val NexusTextMuted: Color
+    get() = NexusThemeRuntime.activePalette.textMuted
+
+val NexusError = Color(0xFFE45B52)
+val NexusWarning = Color(0xFFE7B85C)
 
 // PlayStation symbol accents for PS5-style controller
 val PsCrossBlue = Color(0xFF38BDF8)
 val PsSquarePink = Color(0xFFE879F9)
 val PsCircleRed = Color(0xFFFB7185)
 val PsTriangleGreen = Color(0xFF22C55E)
-val PsTouchpadLightbar = Color(0xFF2563EB)
+val PsTouchpadLightbar = Color(0xFF38BDF8)

@@ -235,6 +235,8 @@ fun SettingsScreen(
     onOpenDevices: () -> Unit,
     onOpenConnections: () -> Unit = {},
     onOpenConnectionDiagnostics: () -> Unit = {},
+    onOpenThemeStudio: () -> Unit = {},
+    onOpenMonitoring: () -> Unit = {},
     onOpenMouseSettings: () -> Unit,
     onOpenKeyboardSettings: () -> Unit,
     onOpenGamepadSettings: () -> Unit,
@@ -249,16 +251,19 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Settings", color = NexusTextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("Settings", color = NexusTextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
 
-        SettingsNavRow("Connect to Your Computer", "Bluetooth HID, Wi-Fi Direct, Same Wi-Fi, USB", Icons.Outlined.Hub, onOpenConnections)
-        SettingsNavRow("Connection Diagnostics", "Inspect transport health, auth, and TLS", Icons.Outlined.HealthAndSafety, onOpenConnectionDiagnostics)
+        SettingsNavRow("Appearance", "Themes, dark mode, accent & textures", Icons.Outlined.Palette, onOpenThemeStudio)
+        SettingsNavRow("Connection", "QR pairing, Wi-Fi Direct, USB, Bluetooth", Icons.Outlined.Wifi, onOpenConnections)
+        SettingsNavRow("Notifications & Alerts", "Connection & hardware alert thresholds", Icons.Outlined.Notifications, onOpenMonitoring)
+        SettingsNavRow("Control Settings", "Touchpad sensitivity, gestures, Air Mouse", Icons.Outlined.SportsEsports, onOpenMouseSettings)
+        SettingsNavRow("Monitoring", "Refresh rate, graph history & metrics", Icons.Outlined.Analytics, onOpenMonitoring)
+        SettingsNavRow("Privacy & Security", "Trusted devices, TLS & revocation", Icons.Outlined.Security, onOpenConnectionDiagnostics)
+        SettingsNavRow("Keyboard Settings", "Mechanical sound, macros & cursor", Icons.Outlined.Keyboard, onOpenKeyboardSettings)
+        SettingsNavRow("Controller Layout", "Gamepad deadzone, curves, compatibility", Icons.Outlined.Gamepad, onOpenGamepadSettings)
         SettingsNavRow("Bluetooth Devices", "Pair / Manage Bluetooth HID devices", Icons.Outlined.Bluetooth, onOpenDevices)
-        SettingsNavRow("Mouse Settings", "Pointer speed, acceleration, scroll", Icons.Outlined.Mouse, onOpenMouseSettings)
-        SettingsNavRow("Keyboard Settings", "Mechanical sound, macros", Icons.Outlined.Keyboard, onOpenKeyboardSettings)
-        SettingsNavRow("Controller Layout", "Deadzone, curves, compatibility", Icons.Outlined.SportsEsports, onOpenGamepadSettings)
 
-        Text("Personalization", color = NexusTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
+        Text("Advanced & Personalization", color = NexusTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp))
         SettingsNavRow("Navigation Layout", "Reorder panels, left/right rail & bar placement", Icons.Outlined.DashboardCustomize, onOpenNavigationLayout)
 
         // Haptic Feedback Toggle
