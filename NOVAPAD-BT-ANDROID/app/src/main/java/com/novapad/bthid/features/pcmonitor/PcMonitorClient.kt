@@ -154,14 +154,30 @@ class PcMonitorClient(
         return kotlinx.coroutines.withContext(Dispatchers.IO) {
             var s: SSLSocket? = null
             try {
-                val probe = PairedPcProfile(
-                    hostname = qr.host,
-                    host = qr.host,
-                    port = qr.port,
-                    token = "",
-                    certSha256 = ""
-                )
-                val (sock, observedFp) = dialPinnedTls(probe)
+                val candidateHosts = listOf(qr.host, "192.168.137.1", "127.0.0.1")
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                var chosenHost = qr.host
+                var dialed: Pair<SSLSocket, String>? = null
+                var lastErr: Exception? = null
+                for (candidate in candidateHosts) {
+                    val probe = PairedPcProfile(
+                        hostname = qr.host,
+                        host = candidate,
+                        port = qr.port,
+                        token = "",
+                        certSha256 = ""
+                    )
+                    try {
+                        dialed = dialPinnedTls(probe)
+                        chosenHost = candidate
+                        break
+                    } catch (ex: Exception) {
+                        lastErr = ex
+                    }
+                }
+                val (sock, observedFp) = dialed ?: throw (lastErr ?: IllegalStateException("Unable to reach ${qr.host}:${qr.port}"))
                 s = sock
                 if (qr.certFingerprintPrefix.isNotBlank() &&
                     !observedFp.startsWith(qr.certFingerprintPrefix, ignoreCase = true)
@@ -194,7 +210,7 @@ class PcMonitorClient(
                         companionId = resp.optString("companionId", ""),
                         hostname = resp.optString("hostname", qr.host),
                         os = resp.optString("os", "Windows"),
-                        host = qr.host,
+                        host = chosenHost,
                         port = qr.port,
                         token = token,
                         certSha256 = finalFp

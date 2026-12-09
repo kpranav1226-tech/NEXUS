@@ -159,7 +159,14 @@ fun QrScannerPairingDialog(
                                         onPaired(profile)
                                     }.onFailure { err ->
                                         isError = true
-                                        statusText = "Pairing failed: ${err.message}"
+                                        val rawMsg = err.message.orEmpty()
+                                        statusText = if (rawMsg.contains("EHOSTUNREACH", ignoreCase = true) ||
+                                            rawMsg.contains("No route to host", ignoreCase = true)
+                                        ) {
+                                            "Cannot reach ${qr.host}:${qr.port} — your Wi-Fi router is blocking phone-to-PC traffic (AP/Client Isolation). Connect via Windows Mobile Hotspot or USB Tethering, then tap Retry."
+                                        } else {
+                                            "Pairing failed: $rawMsg"
+                                        }
                                         scanLocked = false
                                     }
                                 }
@@ -233,7 +240,10 @@ private fun CameraQrPreviewBox(
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            val previewView = PreviewView(ctx)
+            val previewView = PreviewView(ctx).apply {
+                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                scaleType = PreviewView.ScaleType.FILL_CENTER
+            }
             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
             cameraProviderFuture.addListener({
                 val provider = cameraProviderFuture.get()
