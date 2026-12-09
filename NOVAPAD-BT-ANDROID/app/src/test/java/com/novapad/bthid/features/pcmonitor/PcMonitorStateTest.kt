@@ -118,4 +118,29 @@ class PcMonitorStateTest {
         assertEquals("ALPHA-PC", matched.first().hostname)
         assertEquals("192.168.1.44", matched.first().host)
     }
+
+    @Test
+    fun `parsePairingUri validates version, expiry, and fields`() {
+        val now = 1_700_000_000L
+        val valid = TelemetryJsonParser.parsePairingUri(
+            "NEXUS://PAIR?version=1&host=192.168.1.20&port=47725&session=abc123&token=tok999&exp=1700000120&fp=8FC34130",
+            nowUnixSeconds = now
+        )
+        assertTrue(valid.isSuccess)
+        assertEquals("192.168.1.20", valid.getOrThrow().host)
+        assertEquals(47725, valid.getOrThrow().port)
+        assertEquals("abc123", valid.getOrThrow().sessionId)
+
+        val expired = TelemetryJsonParser.parsePairingUri(
+            "NEXUS://PAIR?version=1&host=192.168.1.20&port=47725&session=abc&token=tok&exp=1699999999",
+            nowUnixSeconds = now
+        )
+        assertTrue(expired.isFailure)
+
+        val badVer = TelemetryJsonParser.parsePairingUri(
+            "NEXUS://PAIR?version=9&host=192.168.1.20&port=47725&session=abc&token=tok",
+            nowUnixSeconds = now
+        )
+        assertTrue(badVer.isFailure)
+    }
 }

@@ -99,6 +99,16 @@ data class DiscoveredPc(
     val discoverySource: String = "mDNS"
 )
 
+data class QrPairingUriPayload(
+    val version: Int,
+    val host: String,
+    val port: Int,
+    val sessionId: String,
+    val token: String,
+    val expiresAtUnix: Long,
+    val certFingerprintPrefix: String
+)
+
 data class PairingChallenge(
     val challengeId: String,
     val companionId: String,
@@ -391,6 +401,54 @@ object AlertEvaluator {
 }
 
 object TelemetryJsonParser {
+    fun parsePairingUri(raw: String, nowUnixSeconds: Long = System.currentTimeMillis() / 1000L): Result<QrPairingUriPayload> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.length > 2048) {
+            return Result.failure(IllegalArgumentException("Malformed or oversized QR payload"))
+        }
+        if (!trimmed.startsWith("NEXUS://PAIR?", ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("Invalid pairing scheme (expected NEXUS://PAIR)"))
+        }
+        val query = trimmed.substringAfter("?", "")
+        val params = mutableMapOf<String, String>()
+        for (pair in query.split("&")) {
+            val idx = pair.indexOf('=')
+            if (idx <= 0) continue
+            val k = java.net.URLDecoder.decode(pair.substring(0, idx), "UTF-8").lowercase()
+            val v = java.net.URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+            params[k] = v
+        }
+        val version = params["version"]?.toIntOrNull()
+            ?: return Result.failure(IllegalArgumentException("Missing protocol version"))
+        if (version != 1) {
+            return Result.failure(IllegalArgumentException("Unsupported protocol version: $version"))
+        }
+        val host = params["host"]?.trim().orEmpty()
+        val port = params["port"]?.toIntOrNull() ?: -1
+        val sessionId = params["session"]?.trim().orEmpty()
+        val token = params["token"]?.trim().orEmpty()
+        val exp = params["exp"]?.toLongOrNull() ?: 0L
+        val fp = params["fp"]?.trim()?.uppercase().orEmpty()
+
+        if (host.isEmpty() || port !in 1..65535 || sessionId.isEmpty() || token.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Incomplete pairing URI parameters"))
+        }
+        if (exp > 0L && exp <= nowUnixSeconds) {
+            return Result.failure(IllegalArgumentException("QR session has expired"))
+        }
+        return Result.success(
+            QrPairingUriPayload(
+                version = version,
+                host = host,
+                port = port,
+                sessionId = sessionId,
+                token = token,
+                expiresAtUnix = exp,
+                certFingerprintPrefix = fp
+            )
+        )
+    }
+
     fun parsePairingPayload(rawJson: String): PairedPcProfile? {
         return try {
             val obj = JSONObject(rawJson.trim())

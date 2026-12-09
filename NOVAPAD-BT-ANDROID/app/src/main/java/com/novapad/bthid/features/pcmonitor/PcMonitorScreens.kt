@@ -110,6 +110,7 @@ fun PcMonitorRootScreen(
     val scope = rememberCoroutineScope()
 
     var selectedTab by remember { mutableStateOf(PcMonitorTab.OVERVIEW) }
+    var showCameraScanner by remember { mutableStateOf(false) }
     var showQrOrManualDialog by remember { mutableStateOf(false) }
     var manualDialogInitialMode by remember { mutableStateOf(false) }
     var pairingTarget by remember { mutableStateOf<DiscoveredPc?>(null) }
@@ -215,8 +216,7 @@ fun PcMonitorRootScreen(
                 }
             }
             IconButton(onClick = {
-                manualDialogInitialMode = false
-                showQrOrManualDialog = true
+                showCameraScanner = true
             }) {
                 Icon(
                     imageVector = Icons.Outlined.QrCodeScanner,
@@ -345,8 +345,7 @@ fun PcMonitorRootScreen(
                     client.connect(pc)
                 },
                 onOpenQrPairing = {
-                    manualDialogInitialMode = false
-                    showQrOrManualDialog = true
+                    showCameraScanner = true
                 },
                 onOpenManualIp = {
                     manualDialogInitialMode = true
@@ -390,6 +389,26 @@ fun PcMonitorRootScreen(
                     client.connect(profile)
                     pairingTarget = null
                 }
+            }
+        )
+    }
+
+    if (showCameraScanner) {
+        QrScannerPairingDialog(
+            client = client,
+            onDismiss = { showCameraScanner = false },
+            onPaired = { profile ->
+                scope.launch {
+                    repository.upsertPairedPc(profile)
+                    client.updateSettings(prefs.copy(pairedPcs = prefs.pairedPcs + profile, activePcId = profile.id))
+                    client.connect(profile)
+                    showCameraScanner = false
+                }
+            },
+            onSwitchToManual = {
+                showCameraScanner = false
+                manualDialogInitialMode = false
+                showQrOrManualDialog = true
             }
         )
     }

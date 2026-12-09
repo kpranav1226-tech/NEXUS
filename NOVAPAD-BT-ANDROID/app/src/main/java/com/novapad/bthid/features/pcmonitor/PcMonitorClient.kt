@@ -150,6 +150,64 @@ class PcMonitorClient(
         }
     }
 
+    suspend fun pairWithQrUri(qr: QrPairingUriPayload): Result<PairedPcProfile> {
+        return kotlinx.coroutines.withContext(Dispatchers.IO) {
+            var s: SSLSocket? = null
+            try {
+                val probe = PairedPcProfile(
+                    hostname = qr.host,
+                    host = qr.host,
+                    port = qr.port,
+                    token = "",
+                    certSha256 = ""
+                )
+                val (sock, observedFp) = dialPinnedTls(probe)
+                s = sock
+                if (qr.certFingerprintPrefix.isNotBlank() &&
+                    !observedFp.startsWith(qr.certFingerprintPrefix, ignoreCase = true)
+                ) {
+                    return@withContext Result.failure(SSLException("Certificate fingerprint mismatch (TLS_PIN_MISMATCH)"))
+                }
+                sock.soTimeout = 95_000
+                val w = BufferedWriter(OutputStreamWriter(sock.outputStream, Charsets.UTF_8))
+                val r = BufferedReader(InputStreamReader(sock.inputStream, Charsets.UTF_8))
+                val req = JSONObject().apply {
+                    put("cmd", "PAIR_QR_REQUEST")
+                    put("sessionId", qr.sessionId)
+                    put("token", qr.token)
+                    put("deviceId", deviceId)
+                    put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}")
+                    put("platform", "Android ${Build.VERSION.RELEASE}")
+                }
+                w.write(req.toString())
+                w.newLine()
+                w.flush()
+                val line = r.readLine() ?: return@withContext Result.failure(Exception("Windows Companion closed connection"))
+                val resp = JSONObject(line)
+                if (!resp.optBoolean("ok", false)) {
+                    return@withContext Result.failure(Exception(resp.optString("error", "PAIRING_REJECTED")))
+                }
+                val token = resp.getString("token")
+                val finalFp = resp.optString("certSha256", observedFp).uppercase()
+                Result.success(
+                    PairedPcProfile(
+                        companionId = resp.optString("companionId", ""),
+                        hostname = resp.optString("hostname", qr.host),
+                        os = resp.optString("os", "Windows"),
+                        host = qr.host,
+                        port = qr.port,
+                        token = token,
+                        certSha256 = finalFp
+                    )
+                )
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                runCatching { s?.close() }
+            }
+        }
+    }
+
     suspend fun initiatePairing(host: String, port: Int, expectedCertSha256: String = ""): Result<PairingChallenge> {
         return kotlinx.coroutines.withContext(Dispatchers.IO) {
             var s: SSLSocket? = null
