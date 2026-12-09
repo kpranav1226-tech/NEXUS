@@ -146,8 +146,8 @@ fun KeyboardScreen(
         syncBuffer()
     }
 
-    // Safety: release any held keys on mode switch or when leaving keyboard screen
-    DisposableEffect(activeTab) {
+    // Safety: release any held keys on mode switch, rotation, or when leaving keyboard screen
+    DisposableEffect(activeTab, isLandscape) {
         onDispose {
             shiftHeld = false
             ctrlHeld = false
@@ -358,8 +358,8 @@ fun KeyboardScreen(
             }
         )
 
-        // ── Active Keyboard Mode Body (Laptop Chassis Frame #303030) ──────
-        Box(
+        // ── Active Keyboard Mode Body (Adaptive Portrait vs Landscape) ──
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -368,39 +368,86 @@ fun KeyboardScreen(
                 .border(1.dp, LaptopKeyboardColors.FrameBorder, RoundedCornerShape(10.dp))
                 .padding(5.dp)
         ) {
+            val useCompactPortrait = !isLandscape && maxWidth < 600.dp
             when (activeTab) {
-                KeyboardModeTab.STANDARD -> StandardQwertyBody(
-                    onKeyEvent = ::handleKey,
-                    soundPlayer = soundPlayer,
-                    hapticEnabled = settings.hapticEnabled,
-                    spacebarCursorEnabled = settings.spacebarCursorEnabled,
-                    onSpacebarCursorStep = ::handleSpacebarCursorStep,
-                    fnActive = fnActive,
-                    onToggleFn = { fnActive = !fnActive },
-                    capsActive = capsActive,
-                    onToggleCaps = {
-                        capsActive = !capsActive
-                        hidController.sendKeyTap(HidKeycodes.KEY_CAPS_LOCK)
-                    },
-                    shiftHeld = shiftHeld,
-                    shiftVisual = shiftVisual,
-                    onShiftChanged = { pressed ->
-                        shiftHeld = pressed
-                        hidController.setModifier(HidKeycodes.MOD_LEFT_SHIFT, pressed)
-                    },
-                    onCtrlChanged = { pressed ->
-                        ctrlHeld = pressed
-                        hidController.setModifier(HidKeycodes.MOD_LEFT_CTRL, pressed)
-                    },
-                    onWinChanged = { pressed ->
-                        winHeld = pressed
-                        hidController.setModifier(HidKeycodes.MOD_LEFT_GUI, pressed)
-                    },
-                    onAltChanged = { pressed ->
-                        altHeld = pressed
-                        hidController.setModifier(HidKeycodes.MOD_LEFT_ALT, pressed)
-                    }
-                )
+                KeyboardModeTab.STANDARD -> if (useCompactPortrait) {
+                    PortraitQwertyBody(
+                        onKeyEvent = ::handleKey,
+                        onSymbolTap = { code, needsShift ->
+                            if (!composeMode) {
+                                hidController.sendKeyTap(
+                                    code,
+                                    if (needsShift) HidKeycodes.MOD_LEFT_SHIFT else HidKeycodes.MOD_NONE
+                                )
+                            }
+                            textBuffer.applyHidKeyDown(
+                                keyCode = code,
+                                shiftHeld = needsShift || shiftHeld,
+                                capsActive = false,
+                                ctrlHeld = false,
+                                altHeld = false,
+                                winHeld = false
+                            )
+                            syncBuffer()
+                        },
+                        soundPlayer = soundPlayer,
+                        hapticEnabled = settings.hapticEnabled,
+                        spacebarCursorEnabled = settings.spacebarCursorEnabled,
+                        onSpacebarCursorStep = ::handleSpacebarCursorStep,
+                        fnActive = fnActive,
+                        onToggleFn = { fnActive = !fnActive },
+                        shiftVisual = shiftVisual,
+                        onShiftChanged = { pressed ->
+                            shiftHeld = pressed
+                            hidController.setModifier(HidKeycodes.MOD_LEFT_SHIFT, pressed)
+                        },
+                        onCtrlChanged = { pressed ->
+                            ctrlHeld = pressed
+                            hidController.setModifier(HidKeycodes.MOD_LEFT_CTRL, pressed)
+                        },
+                        onWinChanged = { pressed ->
+                            winHeld = pressed
+                            hidController.setModifier(HidKeycodes.MOD_LEFT_GUI, pressed)
+                        },
+                        onAltChanged = { pressed ->
+                            altHeld = pressed
+                            hidController.setModifier(HidKeycodes.MOD_LEFT_ALT, pressed)
+                        }
+                    )
+                } else {
+                    StandardQwertyBody(
+                        onKeyEvent = ::handleKey,
+                        soundPlayer = soundPlayer,
+                        hapticEnabled = settings.hapticEnabled,
+                        spacebarCursorEnabled = settings.spacebarCursorEnabled,
+                        onSpacebarCursorStep = ::handleSpacebarCursorStep,
+                        fnActive = fnActive,
+                        onToggleFn = { fnActive = !fnActive },
+                        capsActive = capsActive,
+                        onToggleCaps = {
+                            capsActive = !capsActive
+                            hidController.sendKeyTap(HidKeycodes.KEY_CAPS_LOCK)
+                        },
+                        shiftHeld = shiftHeld,
+                        shiftVisual = shiftVisual,
+                        onShiftChanged = { pressed ->
+                            shiftHeld = pressed
+                            hidController.setModifier(HidKeycodes.MOD_LEFT_SHIFT, pressed)
+                        },
+                        onCtrlChanged = { pressed ->
+                            ctrlHeld = pressed
+                            hidController.setModifier(HidKeycodes.MOD_LEFT_CTRL, pressed)
+                        },
+                        onWinChanged = { pressed ->
+                            winHeld = pressed
+                            hidController.setModifier(HidKeycodes.MOD_LEFT_GUI, pressed)
+                        },
+                        onAltChanged = { pressed ->
+                            altHeld = pressed
+                            hidController.setModifier(HidKeycodes.MOD_LEFT_ALT, pressed)
+                        }
+                    )
+                }
                 KeyboardModeTab.GAMING -> GamingKeyboardBody(
                     hidController = hidController,
                     soundPlayer = soundPlayer,
@@ -555,6 +602,375 @@ private fun InteractiveSmartTextPreview(
                     }
                 )
             }
+        }
+    }
+}
+
+private data class PortraitSymKey(
+    val label: String,
+    val code: Byte,
+    val needsShift: Boolean = false
+)
+
+/**
+ * Dedicated smartphone Portrait QWERTY layout preserving the physical NEXUS laptop keycap colors.
+ * Includes a compact accessory modifier/navigation strip, expandable Fn row, and ?123 symbol toggle.
+ */
+@Composable
+private fun PortraitQwertyBody(
+    onKeyEvent: (Byte, Boolean) -> Unit,
+    onSymbolTap: (Byte, Boolean) -> Unit,
+    soundPlayer: MechanicalSoundPlayer,
+    hapticEnabled: Boolean,
+    spacebarCursorEnabled: Boolean,
+    onSpacebarCursorStep: (Int) -> Unit,
+    fnActive: Boolean,
+    onToggleFn: () -> Unit,
+    shiftVisual: Boolean,
+    onShiftChanged: (Boolean) -> Unit,
+    onCtrlChanged: (Boolean) -> Unit,
+    onWinChanged: (Boolean) -> Unit,
+    onAltChanged: (Boolean) -> Unit
+) {
+    var symbolsMode by remember { mutableStateOf(false) }
+
+    val accessoryKeys = remember {
+        listOf(
+            NexusKeySpec("Esc", null, HidKeycodes.KEY_ESC, 1f, LaptopKeyRole.ACCENT),
+            NexusKeySpec("Tab", null, HidKeycodes.KEY_TAB, 1f, LaptopKeyRole.MODIFIER),
+            NexusKeySpec("Del", null, HidKeycodes.KEY_DELETE, 1f, LaptopKeyRole.MODIFIER),
+            NexusKeySpec("◀", null, HidKeycodes.KEY_LEFT, 1f, LaptopKeyRole.ACCENT),
+            NexusKeySpec("▲", null, HidKeycodes.KEY_UP, 1f, LaptopKeyRole.ACCENT),
+            NexusKeySpec("▼", null, HidKeycodes.KEY_DOWN, 1f, LaptopKeyRole.ACCENT),
+            NexusKeySpec("▶", null, HidKeycodes.KEY_RIGHT, 1f, LaptopKeyRole.ACCENT)
+        )
+    }
+
+    val fnRowKeys = remember {
+        listOf(
+            NexusKeySpec("F1", null, HidKeycodes.KEY_F1),
+            NexusKeySpec("F2", null, HidKeycodes.KEY_F2),
+            NexusKeySpec("F3", null, HidKeycodes.KEY_F3),
+            NexusKeySpec("F4", null, HidKeycodes.KEY_F4),
+            NexusKeySpec("F5", null, HidKeycodes.KEY_F5),
+            NexusKeySpec("F6", null, HidKeycodes.KEY_F6),
+            NexusKeySpec("F7", null, HidKeycodes.KEY_F7),
+            NexusKeySpec("F8", null, HidKeycodes.KEY_F8),
+            NexusKeySpec("F9", null, HidKeycodes.KEY_F9),
+            NexusKeySpec("F10", null, HidKeycodes.KEY_F10),
+            NexusKeySpec("F11", null, HidKeycodes.KEY_F11),
+            NexusKeySpec("F12", null, HidKeycodes.KEY_F12)
+        )
+    }
+
+    val qwertyRow1 = remember {
+        listOf(
+            NexusKeySpec("q", "1", HidKeycodes.KEY_Q),
+            NexusKeySpec("w", "2", HidKeycodes.KEY_W),
+            NexusKeySpec("e", "3", HidKeycodes.KEY_E),
+            NexusKeySpec("r", "4", HidKeycodes.KEY_R),
+            NexusKeySpec("t", "5", HidKeycodes.KEY_T),
+            NexusKeySpec("y", "6", HidKeycodes.KEY_Y),
+            NexusKeySpec("u", "7", HidKeycodes.KEY_U),
+            NexusKeySpec("i", "8", HidKeycodes.KEY_I),
+            NexusKeySpec("o", "9", HidKeycodes.KEY_O),
+            NexusKeySpec("p", "0", HidKeycodes.KEY_P)
+        )
+    }
+
+    val qwertyRow2 = remember {
+        listOf(
+            NexusKeySpec("a", null, HidKeycodes.KEY_A),
+            NexusKeySpec("s", null, HidKeycodes.KEY_S),
+            NexusKeySpec("d", null, HidKeycodes.KEY_D),
+            NexusKeySpec("f", null, HidKeycodes.KEY_F),
+            NexusKeySpec("g", null, HidKeycodes.KEY_G),
+            NexusKeySpec("h", null, HidKeycodes.KEY_H),
+            NexusKeySpec("j", null, HidKeycodes.KEY_J),
+            NexusKeySpec("k", null, HidKeycodes.KEY_K),
+            NexusKeySpec("l", null, HidKeycodes.KEY_L)
+        )
+    }
+
+    val qwertyRow3 = remember {
+        listOf(
+            NexusKeySpec("z", null, HidKeycodes.KEY_Z),
+            NexusKeySpec("x", null, HidKeycodes.KEY_X),
+            NexusKeySpec("c", null, HidKeycodes.KEY_C),
+            NexusKeySpec("v", null, HidKeycodes.KEY_V),
+            NexusKeySpec("b", null, HidKeycodes.KEY_B),
+            NexusKeySpec("n", null, HidKeycodes.KEY_N),
+            NexusKeySpec("m", null, HidKeycodes.KEY_M)
+        )
+    }
+
+    val symRow1 = remember {
+        listOf(
+            PortraitSymKey("1", HidKeycodes.KEY_1),
+            PortraitSymKey("2", HidKeycodes.KEY_2),
+            PortraitSymKey("3", HidKeycodes.KEY_3),
+            PortraitSymKey("4", HidKeycodes.KEY_4),
+            PortraitSymKey("5", HidKeycodes.KEY_5),
+            PortraitSymKey("6", HidKeycodes.KEY_6),
+            PortraitSymKey("7", HidKeycodes.KEY_7),
+            PortraitSymKey("8", HidKeycodes.KEY_8),
+            PortraitSymKey("9", HidKeycodes.KEY_9),
+            PortraitSymKey("0", HidKeycodes.KEY_0)
+        )
+    }
+
+    val symRow2 = remember {
+        listOf(
+            PortraitSymKey("-", HidKeycodes.KEY_MINUS),
+            PortraitSymKey("/", HidKeycodes.KEY_SLASH),
+            PortraitSymKey(":", HidKeycodes.KEY_SEMICOLON, true),
+            PortraitSymKey(";", HidKeycodes.KEY_SEMICOLON),
+            PortraitSymKey("(", HidKeycodes.KEY_9, true),
+            PortraitSymKey(")", HidKeycodes.KEY_0, true),
+            PortraitSymKey("$", HidKeycodes.KEY_4, true),
+            PortraitSymKey("&", HidKeycodes.KEY_7, true),
+            PortraitSymKey("@", HidKeycodes.KEY_2, true),
+            PortraitSymKey("\"", HidKeycodes.KEY_APOSTROPHE, true)
+        )
+    }
+
+    val symRow3 = remember {
+        listOf(
+            PortraitSymKey("#", HidKeycodes.KEY_3, true),
+            PortraitSymKey("%", HidKeycodes.KEY_5, true),
+            PortraitSymKey("*", HidKeycodes.KEY_8, true),
+            PortraitSymKey("+", HidKeycodes.KEY_EQUAL, true),
+            PortraitSymKey("=", HidKeycodes.KEY_EQUAL),
+            PortraitSymKey("!", HidKeycodes.KEY_1, true),
+            PortraitSymKey("?", HidKeycodes.KEY_SLASH, true)
+        )
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        // Compact modifier & navigation accessory strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            NexusMechKey("Ctrl", LaptopKeyRole.MODIFIER, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
+                onCtrlChanged(it)
+            }
+            NexusMechKey("Alt", LaptopKeyRole.MODIFIER, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
+                onAltChanged(it)
+            }
+            NexusMechKey("Win", LaptopKeyRole.MODIFIER, soundPlayer, hapticEnabled, Modifier.weight(1f).fillMaxHeight()) {
+                onWinChanged(it)
+            }
+            accessoryKeys.forEach { k ->
+                NexusMechKey(
+                    label = k.label,
+                    role = k.role,
+                    soundPlayer = soundPlayer,
+                    hapticEnabled = hapticEnabled,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                ) { pressed -> onKeyEvent(k.code, pressed) }
+            }
+        }
+
+        // Expandable Fn row (F1-F12) when Fn is active
+        if (fnActive) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                fnRowKeys.forEach { k ->
+                    NexusMechKey(
+                        label = k.label,
+                        role = LaptopKeyRole.MODIFIER,
+                        soundPlayer = soundPlayer,
+                        hapticEnabled = hapticEnabled,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        fontSizeSp = 9
+                    ) { pressed -> onKeyEvent(k.code, pressed) }
+                }
+            }
+        }
+
+        if (!symbolsMode) {
+            // Row 1: Q W E R T Y U I O P
+            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                qwertyRow1.forEach { k ->
+                    val label = if (shiftVisual) k.label.uppercase() else k.label
+                    NexusMechKey(
+                        label = label,
+                        role = LaptopKeyRole.NORMAL,
+                        soundPlayer = soundPlayer,
+                        hapticEnabled = hapticEnabled,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        fontSizeSp = 15
+                    ) { pressed -> onKeyEvent(k.code, pressed) }
+                }
+            }
+
+            // Row 2: A S D F G H J K L (centered smartphone ergonomics)
+            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Spacer(modifier = Modifier.weight(0.45f))
+                qwertyRow2.forEach { k ->
+                    val label = if (shiftVisual) k.label.uppercase() else k.label
+                    NexusMechKey(
+                        label = label,
+                        role = LaptopKeyRole.NORMAL,
+                        soundPlayer = soundPlayer,
+                        hapticEnabled = hapticEnabled,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        fontSizeSp = 15
+                    ) { pressed -> onKeyEvent(k.code, pressed) }
+                }
+                Spacer(modifier = Modifier.weight(0.45f))
+            }
+
+            // Row 3: Shift + Z X C V B N M + Backspace
+            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                NexusMechKey(
+                    label = "⇧",
+                    role = LaptopKeyRole.MODIFIER,
+                    soundPlayer = soundPlayer,
+                    hapticEnabled = hapticEnabled,
+                    modifier = Modifier.weight(1.45f).fillMaxHeight(),
+                    fontSizeSp = 15
+                ) { onShiftChanged(it) }
+                qwertyRow3.forEach { k ->
+                    val label = if (shiftVisual) k.label.uppercase() else k.label
+                    NexusMechKey(
+                        label = label,
+                        role = LaptopKeyRole.NORMAL,
+                        soundPlayer = soundPlayer,
+                        hapticEnabled = hapticEnabled,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        fontSizeSp = 15
+                    ) { pressed -> onKeyEvent(k.code, pressed) }
+                }
+                NexusMechKey(
+                    label = "⌫",
+                    role = LaptopKeyRole.MODIFIER,
+                    soundPlayer = soundPlayer,
+                    hapticEnabled = hapticEnabled,
+                    modifier = Modifier.weight(1.45f).fillMaxHeight(),
+                    fontSizeSp = 15
+                ) { pressed -> onKeyEvent(HidKeycodes.KEY_BACKSPACE, pressed) }
+            }
+        } else {
+            // ?123 Row 1: 1..0
+            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                symRow1.forEach { s ->
+                    NexusMechKey(
+                        label = s.label,
+                        role = LaptopKeyRole.NORMAL,
+                        soundPlayer = soundPlayer,
+                        hapticEnabled = hapticEnabled,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        fontSizeSp = 15
+                    ) { pressed -> if (pressed) onSymbolTap(s.code, s.needsShift) }
+                }
+            }
+
+            // ?123 Row 2: - / : ; ( ) $ & @ "
+            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                symRow2.forEach { s ->
+                    NexusMechKey(
+                        label = s.label,
+                        role = LaptopKeyRole.NORMAL,
+                        soundPlayer = soundPlayer,
+                        hapticEnabled = hapticEnabled,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        fontSizeSp = 15
+                    ) { pressed -> if (pressed) onSymbolTap(s.code, s.needsShift) }
+                }
+            }
+
+            // ?123 Row 3: Home + # % * + = ! ? + Backspace
+            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                NexusMechKey(
+                    label = "Home",
+                    role = LaptopKeyRole.MODIFIER,
+                    soundPlayer = soundPlayer,
+                    hapticEnabled = hapticEnabled,
+                    modifier = Modifier.weight(1.45f).fillMaxHeight(),
+                    fontSizeSp = 10
+                ) { pressed -> onKeyEvent(HidKeycodes.KEY_HOME, pressed) }
+                symRow3.forEach { s ->
+                    NexusMechKey(
+                        label = s.label,
+                        role = LaptopKeyRole.NORMAL,
+                        soundPlayer = soundPlayer,
+                        hapticEnabled = hapticEnabled,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        fontSizeSp = 15
+                    ) { pressed -> if (pressed) onSymbolTap(s.code, s.needsShift) }
+                }
+                NexusMechKey(
+                    label = "⌫",
+                    role = LaptopKeyRole.MODIFIER,
+                    soundPlayer = soundPlayer,
+                    hapticEnabled = hapticEnabled,
+                    modifier = Modifier.weight(1.45f).fillMaxHeight(),
+                    fontSizeSp = 15
+                ) { pressed -> onKeyEvent(HidKeycodes.KEY_BACKSPACE, pressed) }
+            }
+        }
+
+        // Row 4: ?123/ABC + , + Fn + Space + . + Enter
+        Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            NexusToggleKey(
+                label = if (symbolsMode) "ABC" else "?123",
+                active = symbolsMode,
+                soundPlayer = soundPlayer,
+                hapticEnabled = hapticEnabled,
+                modifier = Modifier.weight(1.3f).fillMaxHeight(),
+                onToggle = { symbolsMode = !symbolsMode }
+            )
+            NexusMechKey(
+                label = ",",
+                role = LaptopKeyRole.NORMAL,
+                soundPlayer = soundPlayer,
+                hapticEnabled = hapticEnabled,
+                modifier = Modifier.weight(0.95f).fillMaxHeight(),
+                fontSizeSp = 15
+            ) { onKeyEvent(HidKeycodes.KEY_COMMA, it) }
+            NexusToggleKey(
+                label = "Fn",
+                active = fnActive,
+                soundPlayer = soundPlayer,
+                hapticEnabled = hapticEnabled,
+                modifier = Modifier.weight(1.0f).fillMaxHeight(),
+                onToggle = onToggleFn
+            )
+            SpacebarCursorKey(
+                soundPlayer = soundPlayer,
+                hapticEnabled = hapticEnabled,
+                spacebarCursorEnabled = spacebarCursorEnabled,
+                modifier = Modifier.weight(3.5f).fillMaxHeight(),
+                onSpaceKey = { pressed -> onKeyEvent(HidKeycodes.KEY_SPACE, pressed) },
+                onCursorStep = onSpacebarCursorStep
+            )
+            NexusMechKey(
+                label = ".",
+                role = LaptopKeyRole.NORMAL,
+                soundPlayer = soundPlayer,
+                hapticEnabled = hapticEnabled,
+                modifier = Modifier.weight(0.95f).fillMaxHeight(),
+                fontSizeSp = 15
+            ) { onKeyEvent(HidKeycodes.KEY_PERIOD, it) }
+            NexusMechKey(
+                label = "Enter",
+                role = LaptopKeyRole.ACCENT,
+                soundPlayer = soundPlayer,
+                hapticEnabled = hapticEnabled,
+                modifier = Modifier.weight(1.55f).fillMaxHeight(),
+                fontSizeSp = 12
+            ) { onKeyEvent(HidKeycodes.KEY_ENTER, it) }
         }
     }
 }

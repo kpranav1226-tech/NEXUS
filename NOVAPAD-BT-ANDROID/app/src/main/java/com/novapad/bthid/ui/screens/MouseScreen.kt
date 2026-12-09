@@ -170,10 +170,7 @@ fun MouseScreen(
                             icon = Icons.Outlined.MoreHoriz,
                             active = false,
                             modifier = Modifier.weight(0.7f).fillMaxHeight(),
-                            onClick = {
-                                hidController.setMouseButton(2, true)
-                                hidController.setMouseButton(2, false)
-                            }
+                            onClick = { hidController.tapMouseButton(2) }
                         )
                     }
                 }
@@ -230,22 +227,14 @@ fun MouseScreen(
                     icon = Icons.Outlined.Mouse,
                     active = false,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onClick = {
-                        hidController.setMouseButton(2, true)
-                        hidController.setMouseButton(2, false)
-                    }
+                    onClick = { hidController.tapMouseButton(2) }
                 )
                 ActionPill(
                     label = "Double",
                     icon = Icons.Outlined.AdsClick,
                     active = false,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onClick = {
-                        hidController.setMouseButton(primaryBtnIndex, true)
-                        hidController.setMouseButton(primaryBtnIndex, false)
-                        hidController.setMouseButton(primaryBtnIndex, true)
-                        hidController.setMouseButton(primaryBtnIndex, false)
-                    }
+                    onClick = { hidController.doubleTapMouseButton(primaryBtnIndex) }
                 )
                 ActionPill(
                     label = "More",
@@ -274,6 +263,12 @@ private fun NexusTouchpad(
     var remX by remember { mutableFloatStateOf(0f) }
     var remY by remember { mutableFloatStateOf(0f) }
     var gestureToast by remember { mutableStateOf<String?>(null) }
+    val latestPointerSpeed by rememberUpdatedState(settings.pointerSpeed)
+    val latestPointerAccel by rememberUpdatedState(settings.pointerAcceleration)
+    val latestTapToClick by rememberUpdatedState(settings.tapToClick)
+    val latestNaturalScrolling by rememberUpdatedState(settings.naturalScrolling)
+    val latestScrollSpeed by rememberUpdatedState(settings.scrollSpeed)
+    val latestGestureSettings by rememberUpdatedState(gestureSettings)
 
     LaunchedEffect(gestureToast) {
         if (gestureToast != null) {
@@ -293,14 +288,7 @@ private fun NexusTouchpad(
             .clip(RoundedCornerShape(16.dp))
             .background(NexusSurface)
             .border(1.dp, NexusBorder, RoundedCornerShape(16.dp))
-            .pointerInput(
-                settings.pointerSpeed,
-                settings.pointerAcceleration,
-                settings.tapToClick,
-                settings.naturalScrolling,
-                settings.scrollSpeed,
-                gestureSettings
-            ) {
+            .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
@@ -308,20 +296,21 @@ private fun NexusTouchpad(
                         val pressed = event.changes.filter { it.pressed }.map {
                             TouchpadGestureEngine.PointerPoint(it.id.value, it.position.x, it.position.y)
                         }
+                        val activeGestures = latestGestureSettings
                         val outputs = gestureEngine.onFrame(
                             pressedPointers = pressed,
                             nowMs = System.currentTimeMillis(),
-                            settings = gestureSettings,
-                            tapToClickEnabled = settings.tapToClick,
-                            naturalScrolling = settings.naturalScrolling,
-                            scrollSpeed = settings.scrollSpeed,
+                            settings = activeGestures,
+                            tapToClickEnabled = latestTapToClick,
+                            naturalScrolling = latestNaturalScrolling,
+                            scrollSpeed = latestScrollSpeed,
                             isCancelled = isCancel
                         )
                         outputs.forEach { out ->
                             when (out) {
                                 is TouchpadGestureEngine.OutputEvent.MoveCursor -> {
-                                    val totalX = InputEngine.processMouseDelta(out.dx, settings.pointerSpeed, settings.pointerAcceleration) + remX
-                                    val totalY = InputEngine.processMouseDelta(out.dy, settings.pointerSpeed, settings.pointerAcceleration) + remY
+                                    val totalX = InputEngine.processMouseDelta(out.dx, latestPointerSpeed, latestPointerAccel) + remX
+                                    val totalY = InputEngine.processMouseDelta(out.dy, latestPointerSpeed, latestPointerAccel) + remY
                                     val dx = totalX.roundToInt()
                                     val dy = totalY.roundToInt()
                                     remX = totalX - dx
@@ -340,9 +329,9 @@ private fun NexusTouchpad(
                                     if (out.dragging) gestureToast = "Drag Active"
                                 }
                                 is TouchpadGestureEngine.OutputEvent.TriggerGesture -> {
-                                    val act = gestureSettings.mappings[out.gesture]
+                                    val act = activeGestures.mappings[out.gesture]
                                     if (act != null) {
-                                        if (gestureSettings.hapticFeedback && settings.hapticEnabled) {
+                                        if (activeGestures.hapticFeedback && settings.hapticEnabled) {
                                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_PRESS)
                                         }
                                         if (out.gesture.fingerCount >= 2) {

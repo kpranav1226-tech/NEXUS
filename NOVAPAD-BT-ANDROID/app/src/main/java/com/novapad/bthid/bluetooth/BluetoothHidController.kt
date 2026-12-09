@@ -92,6 +92,9 @@ class BluetoothHidController(private val context: Context) {
 
     private var activeProtocol: Byte = BluetoothHidDevice.PROTOCOL_REPORT_MODE
     private var pendingReconnectDevice: BluetoothDevice? = null
+    private var pendingRegisterAfterUnregister: Boolean = false
+    private var connectTimeoutRunnable: Runnable? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val mouseLock = Any()
     private var mouseButtons: Int = 0
     private val _activeMouseSource = MutableStateFlow(MouseInputSource.NONE)
@@ -131,9 +134,14 @@ class BluetoothHidController(private val context: Context) {
                     connect(reconnect)
                 }
             } else {
+                cancelConnectTimeout()
                 _connectedDevice.value = null
                 _connectionState.value = HidConnectionState.UNINITIALIZED
                 _statusMessage.value = "HID profile unregistered"
+                if (pendingRegisterAfterUnregister) {
+                    pendingRegisterAfterUnregister = false
+                    registerHidApp()
+                }
             }
         }
 
@@ -141,6 +149,7 @@ class BluetoothHidController(private val context: Context) {
             Log.d(TAG, "onConnectionStateChanged: device=${device?.name}, state=$state")
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> {
+                    cancelConnectTimeout()
                     activeProtocol = BluetoothHidDevice.PROTOCOL_REPORT_MODE
                     _connectedDevice.value = device
                     _connectedAtMs.value = System.currentTimeMillis()
@@ -157,10 +166,11 @@ class BluetoothHidController(private val context: Context) {
                     _statusMessage.value = "Connecting to ${device?.name ?: device?.address ?: "Host"}..."
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
-                    if (_connectedDevice.value?.address == device?.address) {
+                    cancelConnectTimeout()
+                    if (_connectedDevice.value?.address == device?.address || _connectionState.value == HidConnectionState.CONNECTING) {
                         _connectedDevice.value = null
                         _connectedAtMs.value = null
-                        mouseButtons = 0
+                        synchronized(mouseLock) { mouseButtons = 0 }
                         activeKeys.clear()
                         activeModifiers = 0
                         resetGamepadState(send = false)
@@ -240,16 +250,22 @@ class BluetoothHidController(private val context: Context) {
         _profileMode.value = mode
         val hid = hidDevice ?: return
         pendingReconnectDevice = _connectedDevice.value
+        _connectionState.value = HidConnectionState.REGISTERING
+        _statusMessage.value = "Switching to ${mode.label}..."
+        pendingRegisterAfterUnregister = true
         try {
             if (_connectedDevice.value != null) {
                 disconnect()
             }
-            hid.unregisterApp()
+            val unregistered = hid.unregisterApp()
+            if (!unregistered) {
+                pendingRegisterAfterUnregister = false
+                registerHidApp()
+            }
         } catch (_: Exception) {
+            pendingRegisterAfterUnregister = false
+            registerHidApp()
         }
-        _connectionState.value = HidConnectionState.REGISTERING
-        _statusMessage.value = "Switching to ${mode.label}..."
-        registerHidApp()
     }
 
     private fun registerHidApp() {
@@ -304,9 +320,28 @@ class BluetoothHidController(private val context: Context) {
 
     fun connect(device: BluetoothDevice) {
         val hid = hidDevice ?: return
+        cancelConnectTimeout()
         _connectionState.value = HidConnectionState.CONNECTING
         _statusMessage.value = "Connecting to ${device.name ?: device.address}..."
-        hid.connect(device)
+        val initiated = hid.connect(device)
+        if (!initiated) {
+            _connectionState.value = HidConnectionState.READY
+            _statusMessage.value = "Unable to connect — ensure host is paired & in range"
+            return
+        }
+        val timeout = Runnable {
+            if (_connectionState.value == HidConnectionState.CONNECTING) {
+                _connectionState.value = HidConnectionState.READY
+                _statusMessage.value = "Connection timed out — tap device on PC or retry"
+            }
+        }
+        connectTimeoutRunnable = timeout
+        mainHandler.postDelayed(timeout, 10_000L)
+    }
+
+    private fun cancelConnectTimeout() {
+        connectTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        connectTimeoutRunnable = null
     }
 
     fun disconnect() {
@@ -354,14 +389,55 @@ class BluetoothHidController(private val context: Context) {
 
     fun setMouseButton(buttonIndex: Int, pressed: Boolean) {
         val bit = 1 shl buttonIndex
-        synchronized(mouseLock) {
+        val changed = synchronized(mouseLock) {
+            val prev = mouseButtons
             mouseButtons = if (pressed) {
                 mouseButtons or bit
             } else {
                 mouseButtons and bit.inv()
             }
+            mouseButtons != prev
         }
-        sendMouseReportInternal(0, 0, 0)
+        if (changed) {
+            sendMouseReportInternal(0, 0, 0)
+        }
+    }
+
+    /**
+     * Reliably sends a physical press-and-release pulse for a mouse button
+     * with a short hold delay on the HID executor so Windows does not coalesce it.
+     */
+    fun tapMouseButton(buttonIndex: Int, holdMs: Long = 35L) {
+        if (_profileMode.value != HidProfileMode.COMBO) return
+        val dev = _connectedDevice.value ?: return
+        val hid = hidDevice ?: return
+        val bit = 1 shl buttonIndex
+        val reportId = if (activeProtocol == BluetoothHidDevice.PROTOCOL_BOOT_MODE) 0 else HidDescriptors.MOUSE_REPORT_ID
+
+        executor.execute {
+            val downByte = synchronized(mouseLock) {
+                mouseButtons = mouseButtons or bit
+                mouseButtons.toByte()
+            }
+            val okDown = hid.sendReport(dev, reportId, byteArrayOf(downByte, 0, 0, 0))
+            if (okDown) _sentCount.value += 1 else _errorCount.value += 1
+            try { Thread.sleep(holdMs) } catch (_: InterruptedException) {}
+            val upByte = synchronized(mouseLock) {
+                mouseButtons = mouseButtons and bit.inv()
+                mouseButtons.toByte()
+            }
+            val okUp = hid.sendReport(dev, reportId, byteArrayOf(upByte, 0, 0, 0))
+            if (okUp) _sentCount.value += 1 else _errorCount.value += 1
+            _lastEventText.value = "Mouse tap btn=$buttonIndex (${if (okDown && okUp) "OK" else "ERR"})"
+        }
+    }
+
+    fun doubleTapMouseButton(buttonIndex: Int) {
+        tapMouseButton(buttonIndex, holdMs = 30L)
+        executor.execute {
+            try { Thread.sleep(45L) } catch (_: InterruptedException) {}
+        }
+        tapMouseButton(buttonIndex, holdMs = 30L)
     }
 
     private fun sendMouseReportInternal(dx: Int, dy: Int, wheel: Int) {
@@ -369,18 +445,49 @@ class BluetoothHidController(private val context: Context) {
         val dev = _connectedDevice.value ?: return
         val hid = hidDevice ?: return
 
-        val clampedDx = dx.coerceIn(-127, 127).toByte()
-        val clampedDy = dy.coerceIn(-127, 127).toByte()
-        val clampedWheel = wheel.coerceIn(-127, 127).toByte()
+        val chunks = splitMouseDeltas(dx, dy, wheel)
         val btnByte = synchronized(mouseLock) { mouseButtons.toByte() }
         val reportId = if (activeProtocol == BluetoothHidDevice.PROTOCOL_BOOT_MODE) 0 else HidDescriptors.MOUSE_REPORT_ID
-        val report = byteArrayOf(btnByte, clampedDx, clampedDy, clampedWheel)
 
         executor.execute {
-            val ok = hid.sendReport(dev, reportId, report)
-            if (ok) _sentCount.value += 1 else _errorCount.value += 1
-            _lastEventText.value = "Mouse btn=${btnByte.toInt() and 0xFF} dx=$dx dy=$dy wh=$wheel (${if (ok) "OK" else "ERR"})"
+            var allOk = true
+            for (chunk in chunks) {
+                val report = byteArrayOf(
+                    btnByte,
+                    chunk.dx.toByte(),
+                    chunk.dy.toByte(),
+                    chunk.wheel.toByte()
+                )
+                val ok = hid.sendReport(dev, reportId, report)
+                if (ok) _sentCount.value += 1 else {
+                    _errorCount.value += 1
+                    allOk = false
+                }
+            }
+            _lastEventText.value = "Mouse btn=${btnByte.toInt() and 0xFF} dx=$dx dy=$dy wh=$wheel (${if (allOk) "OK" else "ERR"})"
         }
+    }
+
+    data class MouseDeltaChunk(val dx: Int, val dy: Int, val wheel: Int)
+
+    internal fun splitMouseDeltas(dx: Int, dy: Int, wheel: Int): List<MouseDeltaChunk> {
+        if (dx in -127..127 && dy in -127..127 && wheel in -127..127) {
+            return listOf(MouseDeltaChunk(dx, dy, wheel))
+        }
+        val out = mutableListOf<MouseDeltaChunk>()
+        var rx = dx
+        var ry = dy
+        var rw = wheel
+        while (rx != 0 || ry != 0 || rw != 0) {
+            val stepX = rx.coerceIn(-127, 127)
+            val stepY = ry.coerceIn(-127, 127)
+            val stepW = rw.coerceIn(-127, 127)
+            out.add(MouseDeltaChunk(stepX, stepY, stepW))
+            rx -= stepX
+            ry -= stepY
+            rw -= stepW
+        }
+        return out
     }
 
     // ── PS5 Gamepad Reports ───────────────────────────────────────────────

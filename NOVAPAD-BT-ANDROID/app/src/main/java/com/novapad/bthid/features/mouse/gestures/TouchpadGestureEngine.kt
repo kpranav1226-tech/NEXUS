@@ -169,12 +169,18 @@ class TouchpadGestureEngine {
 
         when {
             maxPointerCount == 1 && pressedPointers.size == 1 -> {
-                if (avgDx != 0f || avgDy != 0f) {
+                if (totalMovedPx >= 12f) {
+                    gestureTriggered = true
+                }
+                if ((avgDx != 0f || avgDy != 0f) && (totalMovedPx >= 5f || isDragging)) {
                     events.add(OutputEvent.MoveCursor(avgDx, avgDy))
                 }
             }
 
             maxPointerCount == 2 && pressedPointers.size == 2 && settings.gesturesEnabled -> {
+                if (swipeDist >= 12f) {
+                    gestureTriggered = true
+                }
                 val curSpan = spanBetween(pressedPointers[0], pressedPointers[1])
                 if (initialPinchSpan > 24f) {
                     pinchScale = curSpan / initialPinchSpan
