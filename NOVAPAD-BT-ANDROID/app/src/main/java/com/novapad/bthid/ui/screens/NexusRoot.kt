@@ -528,9 +528,10 @@ private fun PortraitBottomBar(
         horizontalArrangement = Arrangement.SpaceAround,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BottomNavItem("Home", Icons.Outlined.Home, currentRoute == NexusRoute.HOME) { onSelect(NexusRoute.HOME) }
-        BottomNavItem("Devices", Icons.Outlined.Devices, currentRoute == NexusRoute.DEVICES) { onSelect(NexusRoute.DEVICES) }
-        BottomNavItem("Profiles", Icons.Outlined.Person, currentRoute == NexusRoute.PROFILES) { onSelect(NexusRoute.PROFILES) }
+        BottomNavItem("Overview", Icons.Outlined.Home, currentRoute == NexusRoute.HOME) { onSelect(NexusRoute.HOME) }
+        BottomNavItem("Control", Icons.Outlined.Mouse, currentRoute == NexusRoute.MOUSE) { onSelect(NexusRoute.MOUSE) }
+        BottomNavItem("Monitor", Icons.Outlined.Computer, currentRoute == NexusRoute.PC_MONITOR) { onSelect(NexusRoute.PC_MONITOR) }
+        BottomNavItem("Tools", Icons.Outlined.DashboardCustomize, currentRoute == NexusRoute.PRO_TOOLS) { onSelect(NexusRoute.PRO_TOOLS) }
         BottomNavItem("Settings", Icons.Outlined.Settings, currentRoute == NexusRoute.SETTINGS) { onSelect(NexusRoute.SETTINGS) }
     }
 }

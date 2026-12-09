@@ -12,28 +12,28 @@ import androidx.compose.ui.graphics.Color
 var NexusIsLightTheme by mutableStateOf(false)
 
 val NexusPrimary: Color
-    get() = if (NexusIsLightTheme) Color(0xFF15803D) else Color(0xFF22C55E)
+    get() = if (NexusIsLightTheme) Color(0xFF15803D) else Color(0xFF39FF14)
 
 val NexusSecondary: Color
-    get() = if (NexusIsLightTheme) Color(0xFF166534) else Color(0xFF16A34A)
+    get() = if (NexusIsLightTheme) Color(0xFF166534) else Color(0xFF38BDF8)
 
 val NexusBackground: Color
-    get() = if (NexusIsLightTheme) Color(0xFFF5F6F5) else Color(0xFF0B0D0C)
+    get() = if (NexusIsLightTheme) Color(0xFFF5F6F5) else Color(0xFF080808)
 
 val NexusSurface: Color
-    get() = if (NexusIsLightTheme) Color(0xFFFFFFFF) else Color(0xFF121513)
+    get() = if (NexusIsLightTheme) Color(0xFFFFFFFF) else Color(0xFF111214)
 
 val NexusCard: Color
-    get() = if (NexusIsLightTheme) Color(0xFFECEFED) else Color(0xFF181C1A)
+    get() = if (NexusIsLightTheme) Color(0xFFECEFED) else Color(0xFF1A1A1A)
 
 val NexusBorder: Color
-    get() = if (NexusIsLightTheme) Color(0xFF0A140B).copy(alpha = 0.10f) else Color(0xFFE8ECE9).copy(alpha = 0.09f)
+    get() = if (NexusIsLightTheme) Color(0xFF0A140B).copy(alpha = 0.10f) else Color(0xFF2C3038)
 
 val NexusTextPrimary: Color
-    get() = if (NexusIsLightTheme) Color(0xFF111412) else Color(0xFFE8ECE9)
+    get() = if (NexusIsLightTheme) Color(0xFF111412) else Color(0xFFFFFFFF)
 
 val NexusTextSecondary: Color
-    get() = if (NexusIsLightTheme) Color(0xFF566058) else Color(0xFF939E95)
+    get() = if (NexusIsLightTheme) Color(0xFF566058) else Color(0xFF9AA6B2)
 
 val NexusError = Color(0xFFEF4444)
 val NexusWarning = Color(0xFFF59E0B)
