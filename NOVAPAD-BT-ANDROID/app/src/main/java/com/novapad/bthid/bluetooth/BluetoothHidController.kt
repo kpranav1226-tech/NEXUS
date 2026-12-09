@@ -57,6 +57,7 @@ class BluetoothHidController(private val context: Context) {
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val bluetoothAdapter: BluetoothAdapter? = bluetoothManager?.adapter
     private val executor = Executors.newSingleThreadExecutor()
+    private val tapScheduler = Executors.newSingleThreadScheduledExecutor()
 
     private var hidDevice: BluetoothHidDevice? = null
 
@@ -405,7 +406,7 @@ class BluetoothHidController(private val context: Context) {
 
     /**
      * Reliably sends a physical press-and-release pulse for a mouse button
-     * with a short hold delay on the HID executor so Windows does not coalesce it.
+     * without blocking the main HID executor thread.
      */
     fun tapMouseButton(buttonIndex: Int, holdMs: Long = 35L) {
         if (_profileMode.value != HidProfileMode.COMBO) return
@@ -421,23 +422,25 @@ class BluetoothHidController(private val context: Context) {
             }
             val okDown = hid.sendReport(dev, reportId, byteArrayOf(downByte, 0, 0, 0))
             if (okDown) _sentCount.value += 1 else _errorCount.value += 1
-            try { Thread.sleep(holdMs) } catch (_: InterruptedException) {}
-            val upByte = synchronized(mouseLock) {
-                mouseButtons = mouseButtons and bit.inv()
-                mouseButtons.toByte()
-            }
-            val okUp = hid.sendReport(dev, reportId, byteArrayOf(upByte, 0, 0, 0))
-            if (okUp) _sentCount.value += 1 else _errorCount.value += 1
-            _lastEventText.value = "Mouse tap btn=$buttonIndex (${if (okDown && okUp) "OK" else "ERR"})"
         }
+        tapScheduler.schedule({
+            executor.execute {
+                val upByte = synchronized(mouseLock) {
+                    mouseButtons = mouseButtons and bit.inv()
+                    mouseButtons.toByte()
+                }
+                val okUp = hid.sendReport(dev, reportId, byteArrayOf(upByte, 0, 0, 0))
+                if (okUp) _sentCount.value += 1 else _errorCount.value += 1
+                _lastEventText.value = "Mouse tap btn=$buttonIndex (${if (okUp) "OK" else "ERR"})"
+            }
+        }, holdMs, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     fun doubleTapMouseButton(buttonIndex: Int) {
         tapMouseButton(buttonIndex, holdMs = 30L)
-        executor.execute {
-            try { Thread.sleep(45L) } catch (_: InterruptedException) {}
-        }
-        tapMouseButton(buttonIndex, holdMs = 30L)
+        tapScheduler.schedule({
+            tapMouseButton(buttonIndex, holdMs = 30L)
+        }, 75L, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     private fun sendMouseReportInternal(dx: Int, dy: Int, wheel: Int) {
@@ -699,6 +702,8 @@ class BluetoothHidController(private val context: Context) {
 
     fun cleanup() {
         try {
+            cancelConnectTimeout()
+            tapScheduler.shutdownNow()
             releaseAllKeys()
             resetGamepadState(send = false)
             hidDevice?.unregisterApp()

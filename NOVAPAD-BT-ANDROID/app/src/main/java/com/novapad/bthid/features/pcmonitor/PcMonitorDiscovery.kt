@@ -210,7 +210,12 @@ class PcMonitorDiscovery(private val context: Context) {
             val targets = buildList {
                 add(InetAddress.getByName("255.255.255.255"))
                 computeSubnetBroadcast()?.let { add(it) }
-            }
+                pairedPcs.forEach { pc ->
+                    if (pc.host.isNotBlank()) {
+                        runCatching { InetAddress.getByName(pc.host) }.getOrNull()?.let { add(it) }
+                    }
+                }
+            }.distinct()
             repeat(2) {
                 if (!scope.isActive) return
                 for (target in targets) {

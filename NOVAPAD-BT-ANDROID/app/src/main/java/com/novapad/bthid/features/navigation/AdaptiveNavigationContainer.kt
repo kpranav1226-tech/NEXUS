@@ -32,11 +32,16 @@ fun AdaptiveNavigationContainer(
     isHubRoute: Boolean,
     activePanel: NavPanelId?,
     isHomeActive: Boolean,
+    showNavigation: Boolean = true,
     onSelectPanel: (NavPanelId) -> Unit,
     onHome: () -> Unit,
     portraitHubBottomBar: @Composable () -> Unit,
     content: @Composable (Modifier) -> Unit
 ) {
+    if (!showNavigation) {
+        content(Modifier.fillMaxSize())
+        return
+    }
     // In portrait, side rails adapt to bottom horizontal bar so controls never lose width.
     val effectivePlacement = if (!isLandscape && (layoutSettings.placement == NavigationPlacement.LEFT_RAIL || layoutSettings.placement == NavigationPlacement.RIGHT_RAIL)) {
         NavigationPlacement.BOTTOM

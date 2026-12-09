@@ -122,8 +122,58 @@ fun NexusRoot(
         )
     }
 
+    val startupDiscovery = remember {
+        com.novapad.bthid.features.pcmonitor.PcMonitorDiscovery(context.applicationContext)
+    }
+    val monitorPrefs by pcMonitorRepo.preferencesFlow.collectAsState(
+        initial = com.novapad.bthid.features.pcmonitor.PcMonitorPreferences()
+    )
+    val startupDiscoveryState by startupDiscovery.state.collectAsState()
+    val monitorUiState by pcMonitorClient.uiState.collectAsState()
+    var startupAutoConnectDone by remember { mutableStateOf(false) }
+
+    LaunchedEffect(monitorPrefs.autoReconnect, monitorPrefs.pairedPcs) {
+        if (monitorPrefs.autoReconnect &&
+            monitorPrefs.pairedPcs.isNotEmpty() &&
+            monitorUiState.connectionState == com.novapad.bthid.features.pcmonitor.MonitorConnectionState.DISCONNECTED
+        ) {
+            startupDiscovery.startScan(monitorPrefs.pairedPcs)
+        }
+    }
+
+    LaunchedEffect(startupDiscoveryState.discoveredPcs, monitorPrefs.pairedPcs, monitorPrefs.autoReconnect) {
+        if (!startupAutoConnectDone &&
+            monitorPrefs.autoReconnect &&
+            monitorPrefs.pairedPcs.isNotEmpty() &&
+            monitorUiState.connectionState == com.novapad.bthid.features.pcmonitor.MonitorConnectionState.DISCONNECTED
+        ) {
+            val matched = startupDiscoveryState.discoveredPcs.firstOrNull { d ->
+                monitorPrefs.pairedPcs.any { p ->
+                    (d.companionId.isNotBlank() && p.companionId == d.companionId) ||
+                        (p.host == d.host && p.port == d.port)
+                }
+            }
+            if (matched != null) {
+                val trusted = monitorPrefs.pairedPcs.first { p ->
+                    (matched.companionId.isNotBlank() && p.companionId == matched.companionId) ||
+                        (p.host == matched.host && p.port == matched.port)
+                }.copy(
+                    host = matched.host,
+                    port = matched.port,
+                    hostname = matched.hostname,
+                    os = matched.os
+                )
+                startupAutoConnectDone = true
+                pcMonitorRepo.upsertPairedPc(trusted)
+                pcMonitorClient.updateSettings(monitorPrefs)
+                pcMonitorClient.connect(trusted)
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
+            startupDiscovery.stopScan()
             airMouseEngine.cleanup()
             pcMonitorClient.disconnect()
             universalConnectionManager.cleanup()
@@ -269,7 +319,8 @@ fun NexusRoot(
         modifier = Modifier
             .fillMaxSize()
             .background(NexusBackground)
-            .systemBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(top = 6.dp)
     ) {
         AdaptiveNavigationContainer(
             layoutSettings = navLayoutSettings,
@@ -277,6 +328,7 @@ fun NexusRoot(
             isHubRoute = isHubRoute,
             activePanel = activePanel,
             isHomeActive = route == NexusRoute.HOME,
+            showNavigation = route != NexusRoute.ONBOARDING,
             onSelectPanel = ::openPanel,
             onHome = { selectHubTab(NexusRoute.HOME) },
             portraitHubBottomBar = {
