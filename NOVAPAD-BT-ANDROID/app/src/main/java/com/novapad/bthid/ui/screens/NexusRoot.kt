@@ -1,6 +1,9 @@
 package com.novapad.bthid.ui.screens
 
+import android.app.Activity
 import android.content.res.Configuration
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +14,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -126,10 +130,69 @@ fun NexusRoot(
         }
     }
 
-    var route by remember {
-        mutableStateOf(if (settings.hasCompletedOnboarding) NexusRoute.HOME else NexusRoute.ONBOARDING)
+    var startupSplashCompleted by rememberSaveable { mutableStateOf(false) }
+
+    val backStackController = remember {
+        NexusBackStackController(
+            initialRoute = if (settings.hasCompletedOnboarding) NexusRoute.HOME else NexusRoute.ONBOARDING
+        )
     }
+    val route = backStackController.currentRoute
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    fun onRouteTransition(previous: NexusRoute, next: NexusRoute) {
+        if (previous == NexusRoute.AIR_MOUSE && next != NexusRoute.AIR_MOUSE) {
+            airMouseEngine.stop()
+        }
+        when (next) {
+            NexusRoute.MOUSE, NexusRoute.AIR_MOUSE, NexusRoute.KEYBOARD -> {
+                hidController.setProfileMode(HidProfileMode.COMBO)
+            }
+            NexusRoute.GAMEPAD -> {
+                hidController.setProfileMode(HidProfileMode.GAMEPAD)
+            }
+            else -> Unit
+        }
+    }
+
+    fun navigateTo(target: NexusRoute) {
+        val prev = backStackController.currentRoute
+        if (target == prev) return
+        onRouteTransition(prev, target)
+        backStackController.push(target)
+    }
+
+    fun selectHubTab(tab: NexusRoute) {
+        val prev = backStackController.currentRoute
+        if (targetIsSameHub(prev, tab)) return
+        onRouteTransition(prev, tab)
+        backStackController.selectHubTab(tab)
+    }
+
+    fun navigateBack() {
+        val prev = backStackController.currentRoute
+        val poppedTarget = backStackController.pop()
+        if (poppedTarget != null) {
+            onRouteTransition(prev, poppedTarget)
+        } else {
+            when (backStackController.handleRootBackPress(System.currentTimeMillis())) {
+                RootBackAction.SHOW_EXIT_PROMPT -> {
+                    Toast.makeText(
+                        context,
+                        "Press back again to exit NEXUS",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                RootBackAction.EXIT_APP -> {
+                    (context as? Activity)?.finish()
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = startupSplashCompleted) {
+        navigateBack()
+    }
 
     DisposableEffect(route) {
         if (route == NexusRoute.AIR_MOUSE) {
@@ -169,28 +232,13 @@ fun NexusRoot(
         }
     }
 
-    fun openMouse() {
-        airMouseEngine.stop()
-        hidController.setProfileMode(HidProfileMode.COMBO)
-        route = NexusRoute.MOUSE
-    }
+    fun openMouse() = navigateTo(NexusRoute.MOUSE)
 
-    fun openAirMouse() {
-        hidController.setProfileMode(HidProfileMode.COMBO)
-        route = NexusRoute.AIR_MOUSE
-    }
+    fun openAirMouse() = navigateTo(NexusRoute.AIR_MOUSE)
 
-    fun openKeyboard() {
-        airMouseEngine.stop()
-        hidController.setProfileMode(HidProfileMode.COMBO)
-        route = NexusRoute.KEYBOARD
-    }
+    fun openKeyboard() = navigateTo(NexusRoute.KEYBOARD)
 
-    fun openGamepad() {
-        airMouseEngine.stop()
-        hidController.setProfileMode(HidProfileMode.GAMEPAD)
-        route = NexusRoute.GAMEPAD
-    }
+    fun openGamepad() = navigateTo(NexusRoute.GAMEPAD)
 
     val isHubRoute = route in setOf(
         NexusRoute.HOME,
@@ -230,11 +278,11 @@ fun NexusRoot(
             activePanel = activePanel,
             isHomeActive = route == NexusRoute.HOME,
             onSelectPanel = ::openPanel,
-            onHome = { route = NexusRoute.HOME },
+            onHome = { selectHubTab(NexusRoute.HOME) },
             portraitHubBottomBar = {
                 PortraitBottomBar(
                     currentRoute = route,
-                    onSelect = { route = it }
+                    onSelect = ::selectHubTab
                 )
             }
         ) { contentModifier ->
@@ -259,7 +307,8 @@ fun NexusRoot(
                     onMakeDiscoverable = onMakeDiscoverable,
                     onEnableBluetooth = onEnableBluetooth,
                     onOrientationChanged = onOrientationChanged,
-                    onNavigate = { route = it },
+                    onNavigate = ::navigateTo,
+                    onNavigateBack = ::navigateBack,
                     onOpenMouse = ::openMouse,
                     onOpenAirMouse = ::openAirMouse,
                     onOpenKeyboard = ::openKeyboard,
@@ -267,7 +316,17 @@ fun NexusRoot(
                 )
             }
         }
+
+        if (!startupSplashCompleted) {
+            NexusStartupSplashScreen(
+                onFinished = { startupSplashCompleted = true }
+            )
+        }
     }
+}
+
+private fun targetIsSameHub(current: NexusRoute, target: NexusRoute): Boolean {
+    return current == target && target in NexusBackStackController.HUB_ROUTES
 }
 
 @Composable
@@ -292,6 +351,7 @@ private fun NexusScreenContent(
     onEnableBluetooth: () -> Unit,
     onOrientationChanged: (OrientationMode) -> Unit,
     onNavigate: (NexusRoute) -> Unit,
+    onNavigateBack: () -> Unit,
     onOpenMouse: () -> Unit,
     onOpenAirMouse: () -> Unit,
     onOpenKeyboard: () -> Unit,
@@ -355,7 +415,7 @@ private fun NexusScreenContent(
             hidController = hidController,
             settings = settings,
             gestureRepo = gestureRepo,
-            onBack = { onNavigate(NexusRoute.HOME) },
+            onBack = onNavigateBack,
             onOpenMouseSettings = { onNavigate(NexusRoute.MOUSE_SETTINGS) },
             onOpenGestureSettings = { onNavigate(NexusRoute.TOUCHPAD_GESTURES) }
         )
@@ -366,15 +426,15 @@ private fun NexusScreenContent(
             proToolsRepo = proToolsRepo,
             macroEngine = macroEngine,
             onOpenLayoutStudio = { onNavigate(NexusRoute.LAYOUT_STUDIO) },
-            onBack = { onNavigate(NexusRoute.HOME) }
+            onBack = onNavigateBack
         )
         NexusRoute.GAMEPAD -> GamepadScreen(
             hidController = hidController,
             settings = settings,
-            onBack = { onNavigate(NexusRoute.HOME) },
+            onBack = onNavigateBack,
             onOpenGamepadSettings = { onNavigate(NexusRoute.GAMEPAD_SETTINGS) }
         )
-        NexusRoute.MOUSE_SETTINGS -> SubSettingsScreen("Mouse Settings", onBack = { onNavigate(NexusRoute.SETTINGS) }) {
+        NexusRoute.MOUSE_SETTINGS -> SubSettingsScreen("Mouse Settings", onBack = onNavigateBack) {
             SettingsSliderCard("Pointer Speed", "${String.format("%.1f", settings.pointerSpeed)}x", settings.pointerSpeed, 0.5f..3.0f) {
                 settings.pointerSpeed = it; settings.save()
             }
@@ -400,7 +460,7 @@ private fun NexusScreenContent(
                 Text("Reset Mouse Defaults", color = NexusWarning, fontWeight = FontWeight.Bold)
             }
         }
-        NexusRoute.KEYBOARD_SETTINGS -> SubSettingsScreen("Keyboard Settings", onBack = { onNavigate(NexusRoute.SETTINGS) }) {
+        NexusRoute.KEYBOARD_SETTINGS -> SubSettingsScreen("Keyboard Settings", onBack = onNavigateBack) {
             SettingsToggleCard("Mechanical Switch Sound", settings.mechSoundEnabled) {
                 settings.mechSoundEnabled = it
                 soundPlayer.enabled = it
@@ -416,7 +476,7 @@ private fun NexusScreenContent(
                 settings.composeAndSendMode = it; settings.save()
             }
         }
-        NexusRoute.GAMEPAD_SETTINGS -> SubSettingsScreen("PS5 Controller Settings", onBack = { onNavigate(NexusRoute.SETTINGS) }) {
+        NexusRoute.GAMEPAD_SETTINGS -> SubSettingsScreen("PS5 Controller Settings", onBack = onNavigateBack) {
             SettingsSliderCard("Analog Sensitivity", "${String.format("%.1f", settings.gamepadSensitivity)}x", settings.gamepadSensitivity, 0.5f..2.0f) {
                 settings.gamepadSensitivity = it; settings.save()
             }
@@ -448,12 +508,12 @@ private fun NexusScreenContent(
         }
         NexusRoute.DIAGNOSTICS -> DiagnosticsScreen(
             hidController = hidController,
-            onBack = { onNavigate(NexusRoute.SETTINGS) }
+            onBack = onNavigateBack
         )
         NexusRoute.PRO_TOOLS -> ProToolsDashboardScreen(
             hidController = hidController,
             repo = proToolsRepo,
-            onBack = { onNavigate(NexusRoute.HOME) },
+            onBack = onNavigateBack,
             onOpenSettings = { onNavigate(NexusRoute.SETTINGS) },
             onOpenLayoutStudio = { onNavigate(NexusRoute.LAYOUT_STUDIO) },
             onOpenCalibrationLab = { onNavigate(NexusRoute.CALIBRATION_LAB) },
@@ -462,17 +522,17 @@ private fun NexusScreenContent(
         )
         NexusRoute.LAYOUT_STUDIO -> LayoutStudioScreen(
             repo = proToolsRepo,
-            onBack = { onNavigate(NexusRoute.PRO_TOOLS) }
+            onBack = onNavigateBack
         )
         NexusRoute.CALIBRATION_LAB -> CalibrationLabScreen(
             settings = settings,
             repo = proToolsRepo,
-            onBack = { onNavigate(NexusRoute.PRO_TOOLS) }
+            onBack = onNavigateBack
         )
         NexusRoute.MACRO_STUDIO -> MacroStudioScreen(
             repo = proToolsRepo,
             macroEngine = macroEngine,
-            onBack = { onNavigate(NexusRoute.PRO_TOOLS) }
+            onBack = onNavigateBack
         )
         NexusRoute.CONNECTION_DOCTOR -> ConnectionDoctorScreen(
             hidController = hidController,
@@ -481,12 +541,12 @@ private fun NexusScreenContent(
             onRequestPermissions = onRequestPermissions,
             onEnableBluetooth = onEnableBluetooth,
             onMakeDiscoverable = onMakeDiscoverable,
-            onBack = { onNavigate(NexusRoute.PRO_TOOLS) }
+            onBack = onNavigateBack
         )
         NexusRoute.AIR_MOUSE -> AirMouseScreen(
             engine = airMouseEngine,
             hidController = hidController,
-            onBack = { onNavigate(NexusRoute.HOME) },
+            onBack = onNavigateBack,
             onOpenTouchMouse = onOpenMouse,
             onOpenSettings = { onNavigate(NexusRoute.AIR_MOUSE_SETTINGS) },
             onOpenCalibration = { onNavigate(NexusRoute.AIR_MOUSE_CALIBRATION) },
@@ -495,41 +555,41 @@ private fun NexusScreenContent(
         NexusRoute.AIR_MOUSE_SETTINGS -> AirMouseSettingsScreen(
             engine = airMouseEngine,
             onOpenCalibration = { onNavigate(NexusRoute.AIR_MOUSE_CALIBRATION) },
-            onBack = { onNavigate(NexusRoute.AIR_MOUSE) }
+            onBack = onNavigateBack
         )
         NexusRoute.AIR_MOUSE_CALIBRATION -> AirMouseCalibrationScreen(
             engine = airMouseEngine,
-            onBack = { onNavigate(NexusRoute.AIR_MOUSE) }
+            onBack = onNavigateBack
         )
         NexusRoute.AIR_MOUSE_DIAGNOSTICS -> AirMouseDiagnosticsScreen(
             engine = airMouseEngine,
             hidController = hidController,
-            onBack = { onNavigate(NexusRoute.AIR_MOUSE) }
+            onBack = onNavigateBack
         )
         NexusRoute.NAVIGATION_LAYOUT -> NavigationLayoutCustomizerScreen(
             repo = navLayoutRepo,
-            onBack = { onNavigate(NexusRoute.SETTINGS) }
+            onBack = onNavigateBack
         )
         NexusRoute.TOUCHPAD_GESTURES -> TouchpadGestureSettingsScreen(
             repo = gestureRepo,
             hidController = hidController,
-            onBack = { onNavigate(NexusRoute.MOUSE) }
+            onBack = onNavigateBack
         )
         NexusRoute.PC_MONITOR -> com.novapad.bthid.features.pcmonitor.PcMonitorRootScreen(
             repository = pcMonitorRepo,
             client = pcMonitorClient,
-            onBack = { onNavigate(NexusRoute.HOME) }
+            onBack = onNavigateBack
         )
         NexusRoute.CONNECTIONS -> com.novapad.bthid.features.connections.ConnectionDashboardScreen(
             manager = universalConnectionManager,
             onOpenBluetoothDevices = { onNavigate(NexusRoute.DEVICES) },
             onOpenPcMonitor = { onNavigate(NexusRoute.PC_MONITOR) },
             onOpenDiagnostics = { onNavigate(NexusRoute.CONNECTION_DIAGNOSTICS) },
-            onBack = { onNavigate(NexusRoute.HOME) }
+            onBack = onNavigateBack
         )
         NexusRoute.CONNECTION_DIAGNOSTICS -> com.novapad.bthid.features.connections.ConnectionDiagnosticsScreen(
             manager = universalConnectionManager,
-            onBack = { onNavigate(NexusRoute.CONNECTIONS) }
+            onBack = onNavigateBack
         )
         NexusRoute.CONTROL_HUB -> ControlHubScreen(
             hidController = hidController,
@@ -553,16 +613,16 @@ private fun NexusScreenContent(
             monitorClient = pcMonitorClient,
             onOpenMonitor = { onNavigate(NexusRoute.PC_MONITOR) },
             onOpenConnections = { onNavigate(NexusRoute.CONNECTIONS) },
-            onBack = { onNavigate(NexusRoute.HOME) }
+            onBack = onNavigateBack
         )
         NexusRoute.AUTOMATION -> AutomationScreen(
             hidController = hidController,
             onOpenMacroStudio = { onNavigate(NexusRoute.MACRO_STUDIO) },
-            onBack = { onNavigate(NexusRoute.HOME) }
+            onBack = onNavigateBack
         )
         NexusRoute.THEME_STUDIO -> ThemeStudioScreen(
             themeRepo = themeRepo,
-            onBack = { onNavigate(NexusRoute.SETTINGS) }
+            onBack = onNavigateBack
         )
     }
 }
