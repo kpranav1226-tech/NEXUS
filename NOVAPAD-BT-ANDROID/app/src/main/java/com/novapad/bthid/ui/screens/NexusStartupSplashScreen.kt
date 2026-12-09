@@ -101,29 +101,6 @@ fun NexusStartupSplashScreen(
             .alpha(containerAlpha.value),
         contentAlignment = Alignment.Center
     ) {
-        // Subtle green & blue ambient glow behind the X symbol
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .alpha(glowAlpha.value)
-        ) {
-            val symbolCenter = Offset(size.width * 0.5f, size.height * 0.44f)
-            val radius = size.minDimension * 0.42f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0x3839FF14),
-                        Color(0x2200B4FF),
-                        Color.Transparent
-                    ),
-                    center = symbolCenter,
-                    radius = radius
-                ),
-                radius = radius,
-                center = symbolCenter
-            )
-        }
-
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.86f)
@@ -212,6 +189,29 @@ fun NexusStartupSplashScreen(
                         }
                 )
             }
+        }
+
+        // Subtle green & blue ambient glow overlaid smoothly so black JPEG edges never show
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(glowAlpha.value * 0.65f)
+        ) {
+            val symbolCenter = Offset(size.width * 0.5f, size.height * 0.45f)
+            val radius = size.minDimension * 0.44f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0x2A39FF14),
+                        Color(0x1A00B4FF),
+                        Color.Transparent
+                    ),
+                    center = symbolCenter,
+                    radius = radius
+                ),
+                radius = radius,
+                center = symbolCenter
+            )
         }
     }
 }
