@@ -5,212 +5,123 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.novapad.bthid.R
+import androidx.compose.ui.unit.sp
+import com.novapad.bthid.ecosystem.mobile.MobileColors
+import com.novapad.bthid.ecosystem.mobile.NexusInfinityLogo
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 5-scene (~2.35s) animated startup experience using the official stacked NEXUS logo asset.
- *
- * Band proportions measured from nexus_logo_stacked.jpg (1024x512):
- * - X symbol + orbital arcs: 0.000f .. 0.645f
- * - NEXUS wordmark:          0.645f .. 0.834f
- * - WIRELESS CONTROL HUB:    0.834f .. 1.000f
+ * Animated startup experience using the Blue/Cyan/Purple NEXUS Infinity Logo.
  */
 @Composable
 fun NexusStartupSplashScreen(
     onFinished: () -> Unit
 ) {
     val glowAlpha = remember { Animatable(0f) }
-    val xProgress = remember { Animatable(0f) }
-    val wordmarkProgress = remember { Animatable(0f) }
-    val taglineProgress = remember { Animatable(0f) }
+    val logoScale = remember { Animatable(0.76f) }
+    val logoAlpha = remember { Animatable(0f) }
+    val wordmarkAlpha = remember { Animatable(0f) }
+    val taglineAlpha = remember { Animatable(0f) }
     val containerAlpha = remember { Animatable(1f) }
 
     LaunchedEffect(Unit) {
         coroutineScope {
-            // Scene 1 (0-300 ms): Subtle green/blue glow & initial X emergence
             launch {
-                glowAlpha.animateTo(
-                    targetValue = 0.72f,
-                    animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)
-                )
+                glowAlpha.animateTo(0.85f, tween(450, easing = FastOutSlowInEasing))
             }
-            // Scene 1 -> Scene 2 (0-800 ms): Reveal blue & neon-green X symbol
-            xProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 780, easing = FastOutSlowInEasing)
-            )
+            launch {
+                logoAlpha.animateTo(1f, tween(550, easing = FastOutSlowInEasing))
+            }
+            launch {
+                logoScale.animateTo(1f, tween(680, easing = FastOutSlowInEasing))
+            }
         }
-
-        // Scene 3 (800-1500 ms): NEXUS wordmark emerges outward from the center X
-        wordmarkProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
-        )
-
-        // Scene 4 (1500-1900 ms): WIRELESS CONTROL HUB tagline fade-in
-        taglineProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 400, easing = LinearOutSlowInEasing)
-        )
-
-        // Scene 5 (1900-2350 ms): Hold complete logo briefly, then transition smoothly to dashboard
-        delay(280)
-        glowAlpha.animateTo(
-            targetValue = 0.25f,
-            animationSpec = tween(durationMillis = 160, easing = LinearOutSlowInEasing)
-        )
-        containerAlpha.animateTo(
-            targetValue = 0f,
-            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
-        )
+        wordmarkAlpha.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
+        taglineAlpha.animateTo(1f, tween(340, easing = LinearOutSlowInEasing))
+        delay(260)
+        containerAlpha.animateTo(0f, tween(240, easing = FastOutSlowInEasing))
         onFinished()
     }
-
-    val stackedPainter = painterResource(id = R.drawable.nexus_logo_stacked)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(MobileColors.Background)
             .alpha(containerAlpha.value),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.86f)
-                .widthIn(max = 420.dp)
-                .aspectRatio(2f) // Exact 1024x512 proportion of nexus_logo_stacked.jpg
-                .padding(horizontal = 4.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            // Layer 1: X Symbol band (top 0% .. 64.5%)
-            val xVal = xProgress.value
-            Image(
-                painter = stackedPainter,
-                contentDescription = "NEXUS X Symbol",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val s = 0.84f + 0.16f * xVal
-                        scaleX = s
-                        scaleY = s
-                        alpha = xVal
-                    }
-                    .drawWithContent {
-                        clipRect(
-                            left = 0f,
-                            top = 0f,
-                            right = size.width,
-                            bottom = size.height * 0.645f
-                        ) {
-                            this@drawWithContent.drawContent()
-                        }
-                    }
-            )
-
-            // Layer 2: NEXUS Wordmark band (64.5% .. 83.4%) expanding outward from center X
-            val wordVal = wordmarkProgress.value
-            if (wordVal > 0f) {
-                Image(
-                    painter = stackedPainter,
-                    contentDescription = "NEXUS Wordmark",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = wordVal.coerceIn(0f, 1f)
-                            translationY = (1f - wordVal) * -10.dp.toPx()
-                        }
-                        .drawWithContent {
-                            val centerX = size.width * 0.5f
-                            val halfReveal = (size.width * 0.5f) * (0.08f + 0.92f * wordVal)
-                            clipRect(
-                                left = (centerX - halfReveal).coerceAtLeast(0f),
-                                top = size.height * 0.645f,
-                                right = (centerX + halfReveal).coerceAtMost(size.width),
-                                bottom = size.height * 0.834f
-                            ) {
-                                this@drawWithContent.drawContent()
-                            }
-                        }
-                )
-            }
-
-            // Layer 3: WIRELESS CONTROL HUB Tagline band (83.4% .. 100%)
-            val tagVal = taglineProgress.value
-            if (tagVal > 0f) {
-                Image(
-                    painter = stackedPainter,
-                    contentDescription = "WIRELESS CONTROL HUB",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = tagVal
-                        }
-                        .drawWithContent {
-                            val centerX = size.width * 0.5f
-                            val halfReveal = (size.width * 0.5f) * (0.2f + 0.8f * tagVal)
-                            clipRect(
-                                left = (centerX - halfReveal).coerceAtLeast(0f),
-                                top = size.height * 0.834f,
-                                right = (centerX + halfReveal).coerceAtMost(size.width),
-                                bottom = size.height
-                            ) {
-                                this@drawWithContent.drawContent()
-                            }
-                        }
-                )
-            }
-        }
-
-        // Subtle green & blue ambient glow overlaid smoothly so black JPEG edges never show
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .alpha(glowAlpha.value * 0.65f)
-        ) {
-            val symbolCenter = Offset(size.width * 0.5f, size.height * 0.45f)
-            val radius = size.minDimension * 0.44f
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0x2A39FF14),
-                        Color(0x1A00B4FF),
+                        MobileColors.Cyan.copy(alpha = 0.22f * glowAlpha.value),
+                        MobileColors.ElectricBlue.copy(alpha = 0.14f * glowAlpha.value),
+                        MobileColors.Purple.copy(alpha = 0.08f * glowAlpha.value),
                         Color.Transparent
                     ),
-                    center = symbolCenter,
-                    radius = radius
+                    center = center,
+                    radius = size.minDimension * 0.48f
                 ),
-                radius = radius,
-                center = symbolCenter
+                center = center,
+                radius = size.minDimension * 0.48f
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            NexusInfinityLogo(
+                modifier = Modifier
+                    .size(116.dp, 68.dp)
+                    .graphicsLayer {
+                        scaleX = logoScale.value
+                        scaleY = logoScale.value
+                    }
+                    .alpha(logoAlpha.value),
+                strokeWidthDp = 8.dp
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "NEXUS",
+                color = MobileColors.TextPrimary,
+                fontSize = 32.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 4.sp,
+                modifier = Modifier.alpha(wordmarkAlpha.value)
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "WIRELESS CONTROL HUB",
+                color = MobileColors.Cyan,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 2.5.sp,
+                modifier = Modifier.alpha(taglineAlpha.value)
             )
         }
     }
