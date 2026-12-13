@@ -802,6 +802,7 @@ private fun NexusScreenContent(
         )
         NexusRoute.MOBILE_GAMEPAD -> com.novapad.bthid.ecosystem.mobile.MobileGamepadScreen(
             hidController = hidController,
+            coordinator = ecosystemCoordinator,
             onBack = onNavigateBack
         )
         NexusRoute.MOBILE_SCREEN_SHARE -> com.novapad.bthid.ecosystem.mobile.MobileScreenShareScreen(
@@ -810,7 +811,8 @@ private fun NexusScreenContent(
         )
         NexusRoute.MOBILE_FILE_TRANSFER -> com.novapad.bthid.ecosystem.mobile.MobileFileTransferScreen(
             coordinator = ecosystemCoordinator,
-            onBack = onNavigateBack
+            onBack = onNavigateBack,
+            onOpenTransportManager = { onNavigate(NexusRoute.MOBILE_TRANSPORT_MANAGER) }
         )
         NexusRoute.MOBILE_APPS_PERMISSIONS -> com.novapad.bthid.ecosystem.mobile.MobileAppLauncherAndPermissionsScreen(
             coordinator = ecosystemCoordinator,

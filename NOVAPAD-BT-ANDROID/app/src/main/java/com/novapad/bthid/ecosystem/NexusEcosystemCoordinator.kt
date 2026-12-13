@@ -232,7 +232,15 @@ class NexusEcosystemCoordinator(
             }
         )
         when (category) {
-            TargetDeviceType.MOBILE_PHONE -> scanForAndroidPeers()
+            TargetDeviceType.MOBILE_PHONE -> {
+                if (!peerServer.state.value.isRunning) {
+                    peerServer.start()
+                }
+                if (peerServer.state.value.activePairingCode == null) {
+                    peerServer.generatePairingSession()
+                }
+                scanForAndroidPeers()
+            }
             TargetDeviceType.LAPTOP_PC -> universalConnectionManager.scanAllTransports()
         }
     }
@@ -319,7 +327,21 @@ class NexusEcosystemCoordinator(
                         sock.broadcast = true
                         sock.soTimeout = 1500
                         val req = "NEXUS_PEER_DISCOVER".toByteArray(Charsets.UTF_8)
-                        sock.send(DatagramPacket(req, req.size, InetAddress.getByName("255.255.255.255"), NexusProtocol.DISCOVERY_UDP_PORT))
+                        val targets = buildSet {
+                            add(InetAddress.getByName("255.255.255.255"))
+                            runCatching {
+                                java.net.NetworkInterface.getNetworkInterfaces().toList()
+                                    .filter { !it.isLoopback && it.isUp }
+                                    .flatMap { it.interfaceAddresses }
+                                    .mapNotNull { it.broadcast }
+                                    .forEach { add(it) }
+                            }
+                        }
+                        targets.forEach { addr ->
+                            runCatching {
+                                sock.send(DatagramPacket(req, req.size, addr, NexusProtocol.DISCOVERY_UDP_PORT))
+                            }
+                        }
                         val buf = ByteArray(2048)
                         val deadline = System.currentTimeMillis() + 1800L
                         while (System.currentTimeMillis() < deadline) {

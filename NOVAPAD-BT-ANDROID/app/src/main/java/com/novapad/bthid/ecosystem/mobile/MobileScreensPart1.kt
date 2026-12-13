@@ -350,7 +350,43 @@ fun MobileDeviceDiscoveryScreen(
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(10.dp))
+
+            // Always-visible Host status bar so the other phone can see IP + 6-digit code immediately
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MobileColors.Card)
+                    .border(1.dp, MobileColors.Border, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (peerHost.isRunning) "This Phone: ${peerHost.localIp}:${peerHost.port}" else "Starting Peer Host...",
+                        color = MobileColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = peerHost.activePairingCode?.let { "Pair Code: $it" } ?: "Tap Show QR for code",
+                        color = MobileColors.Cyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                TextButton(onClick = {
+                    if (!peerHost.isRunning) coordinator.peerServer.start()
+                    if (peerHost.activePairingCode == null) coordinator.peerServer.generatePairingSession()
+                    showManualDialog = true
+                }) {
+                    Text("Show QR", color = MobileColors.Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
 
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),

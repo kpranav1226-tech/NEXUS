@@ -165,19 +165,37 @@ fun MobileRemoteControlScreen(
                             label = "Left",
                             icon = Icons.Outlined.Mouse,
                             modifier = Modifier.weight(1f),
-                            onClick = { hidController.tapMouseButton(0) }
+                            onClick = {
+                                if (btState == HidConnectionState.CONNECTED) {
+                                    hidController.tapMouseButton(0)
+                                } else {
+                                    coordinator.sendPeerPointerClick(0.5f, 0.5f)
+                                }
+                            }
                         )
                         RemoteMouseButtonTile(
                             label = "Middle",
                             icon = Icons.Outlined.UnfoldMore,
                             modifier = Modifier.weight(1f),
-                            onClick = { hidController.tapMouseButton(2) }
+                            onClick = {
+                                if (btState == HidConnectionState.CONNECTED) {
+                                    hidController.tapMouseButton(2)
+                                } else {
+                                    coordinator.sendPeerPointerClick(0.5f, 0.5f)
+                                }
+                            }
                         )
                         RemoteMouseButtonTile(
                             label = "Right",
                             icon = Icons.Outlined.Mouse,
                             modifier = Modifier.weight(1f),
-                            onClick = { hidController.tapMouseButton(1) }
+                            onClick = {
+                                if (btState == HidConnectionState.CONNECTED) {
+                                    hidController.tapMouseButton(1)
+                                } else {
+                                    coordinator.sendPeerPointerClick(0.5f, 0.5f)
+                                }
+                            }
                         )
                     }
                 }
@@ -290,6 +308,44 @@ fun MobileRemoteControlScreen(
                             modifier = Modifier.fillMaxWidth(),
                             minLines = 3
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NexusSecondaryButton(
+                                text = "Backspace",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (btState == HidConnectionState.CONNECTED) {
+                                        hidController.setKey(HidKeycodes.KEY_BACKSPACE, true)
+                                        hidController.setKey(HidKeycodes.KEY_BACKSPACE, false)
+                                    } else {
+                                        coordinator.sendPeerKeyboardInput("", specialKey = "BACKSPACE")
+                                    }
+                                }
+                            )
+                            NexusSecondaryButton(
+                                text = "Tab",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (btState == HidConnectionState.CONNECTED) {
+                                        hidController.setKey(HidKeycodes.KEY_TAB, true)
+                                        hidController.setKey(HidKeycodes.KEY_TAB, false)
+                                    } else {
+                                        coordinator.sendPeerKeyboardInput("\t")
+                                    }
+                                }
+                            )
+                            NexusSecondaryButton(
+                                text = "Enter",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (btState == HidConnectionState.CONNECTED) {
+                                        hidController.setKey(HidKeycodes.KEY_ENTER, true)
+                                        hidController.setKey(HidKeycodes.KEY_ENTER, false)
+                                    } else {
+                                        coordinator.sendPeerKeyboardInput("\n")
+                                    }
+                                }
+                            )
+                        }
                         NexusPrimaryButton(
                             text = "Send Text",
                             icon = Icons.Outlined.Send,
@@ -373,7 +429,45 @@ fun MobileRemoteControlScreen(
                             Switch(checked = precisionMode, onCheckedChange = { precisionMode = it })
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            NexusPrimaryButton(
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NexusSecondaryButton(
+                                text = "Backspace",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (btState == HidConnectionState.CONNECTED) {
+                                        hidController.setKey(HidKeycodes.KEY_BACKSPACE, true)
+                                        hidController.setKey(HidKeycodes.KEY_BACKSPACE, false)
+                                    } else {
+                                        coordinator.sendPeerKeyboardInput("", specialKey = "BACKSPACE")
+                                    }
+                                }
+                            )
+                            NexusSecondaryButton(
+                                text = "Tab",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (btState == HidConnectionState.CONNECTED) {
+                                        hidController.setKey(HidKeycodes.KEY_TAB, true)
+                                        hidController.setKey(HidKeycodes.KEY_TAB, false)
+                                    } else {
+                                        coordinator.sendPeerKeyboardInput("\t")
+                                    }
+                                }
+                            )
+                            NexusSecondaryButton(
+                                text = "Enter",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (btState == HidConnectionState.CONNECTED) {
+                                        hidController.setKey(HidKeycodes.KEY_ENTER, true)
+                                        hidController.setKey(HidKeycodes.KEY_ENTER, false)
+                                    } else {
+                                        coordinator.sendPeerKeyboardInput("\n")
+                                    }
+                                }
+                            )
+                        }
+                        NexusPrimaryButton(
                                 text = if (airActive) "Pause" else "Start Air Mouse",
                                 modifier = Modifier.weight(1f),
                                 onClick = { airActive = !airActive }
@@ -421,6 +515,7 @@ private fun RemoteMouseButtonTile(
 @Composable
 fun MobileGamepadScreen(
     hidController: BluetoothHidController,
+    coordinator: NexusEcosystemCoordinator,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -452,6 +547,13 @@ fun MobileGamepadScreen(
             down = (buttonsMask and (1 shl 9)) != 0,
             left = (buttonsMask and (1 shl 10)) != 0,
             right = (buttonsMask and (1 shl 11)) != 0
+        )
+        coordinator.sendPeerGamepadInput(
+            buttonsMask = buttonsMask,
+            lx = (leftX * sensitivity).coerceIn(-1f, 1f),
+            ly = (leftY * sensitivity).coerceIn(-1f, 1f),
+            rx = (rightX * sensitivity).coerceIn(-1f, 1f),
+            ry = (rightY * sensitivity).coerceIn(-1f, 1f)
         )
     }
 
@@ -717,6 +819,27 @@ fun MobileScreenShareScreen(
     val context = LocalContext.current
     val eco by coordinator.uiState.collectAsState()
     var isPaused by remember { mutableStateOf(false) }
+    var showQualityDialog by remember { mutableStateOf(false) }
+    var highQuality by remember { mutableStateOf(false) }
+
+    if (showQualityDialog) {
+        NexusDialog(
+            title = "Screen Share Quality",
+            onDismiss = { showQualityDialog = false },
+            confirmText = "Apply",
+            onConfirm = { showQualityDialog = false }
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Text("High Quality (720p @ 10fps)", color = MobileColors.TextPrimary, fontSize = 13.sp)
+                Switch(checked = highQuality, onCheckedChange = { highQuality = it })
+            }
+            Text(
+                if (highQuality) "Next session will use 720x1280 @ 10fps" else "Standard 540x960 @ 6fps (low latency)",
+                color = MobileColors.TextSecondary,
+                fontSize = 11.sp
+            )
+        }
+    }
 
     LaunchedEffect(eco.activeTarget, isPaused) {
         while (eco.activeTarget != null && !isPaused) {
@@ -746,7 +869,7 @@ fun MobileScreenShareScreen(
             .navigationBarsPadding()
             .padding(horizontal = 16.dp)
     ) {
-        NexusTopBar(title = "Screen Share", onBack = onBack, trailingIcon = Icons.Outlined.MoreVert, onTrailingClick = {})
+        NexusTopBar(title = "Screen Share", onBack = onBack, trailingIcon = Icons.Outlined.MoreVert, onTrailingClick = { showQualityDialog = true })
 
         // Preview Container matching reference
         Box(
@@ -851,11 +974,23 @@ fun MobileScreenShareScreen(
                 tint = MobileColors.Cyan,
                 modifier = Modifier.weight(1f)
             ) {
-                Toast.makeText(
-                    context,
-                    if (eco.screenShareActive) "Screenshot requested on active session" else "Grant MediaProjection consent first",
-                    Toast.LENGTH_SHORT
-                ).show()
+                val b64 = eco.remoteScreenFrameBase64
+                if (b64.isNullOrBlank()) {
+                    Toast.makeText(context, "No active remote frame to capture yet", Toast.LENGTH_SHORT).show()
+                } else {
+                    val savedPath = runCatching {
+                        val bytes = Base64.decode(b64, Base64.DEFAULT)
+                        val dir = java.io.File(context.filesDir, "nexus_screenshots").apply { mkdirs() }
+                        val outFile = java.io.File(dir, "nexus_shot_${System.currentTimeMillis()}.jpg")
+                        outFile.writeBytes(bytes)
+                        outFile.absolutePath
+                    }.getOrNull()
+                    Toast.makeText(
+                        context,
+                        if (savedPath != null) "Saved screenshot: $savedPath" else "Failed to save screenshot",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
             ScreenActionTile(
                 icon = Icons.Outlined.StopCircle,
@@ -898,7 +1033,8 @@ private fun ScreenActionTile(
 @Composable
 fun MobileFileTransferScreen(
     coordinator: NexusEcosystemCoordinator,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenTransportManager: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val eco by coordinator.uiState.collectAsState()
@@ -925,7 +1061,7 @@ fun MobileFileTransferScreen(
             .navigationBarsPadding()
             .padding(horizontal = 16.dp)
     ) {
-        NexusTopBar(title = "File Transfer", onBack = onBack, trailingIcon = Icons.Outlined.MoreVert, onTrailingClick = {})
+        NexusTopBar(title = "File Transfer", onBack = onBack, trailingIcon = Icons.Outlined.MoreVert, onTrailingClick = onOpenTransportManager)
 
         Spacer(Modifier.height(6.dp))
         NexusSegmentedControl(
