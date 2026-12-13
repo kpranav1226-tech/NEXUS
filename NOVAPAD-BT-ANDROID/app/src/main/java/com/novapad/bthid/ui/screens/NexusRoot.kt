@@ -81,7 +81,9 @@ enum class NexusRoute {
     ECOSYSTEM_DEVICES,
     TRANSFER_HUB,
     MEDIA_NOTIFICATIONS,
-    SECURITY_AUDIT
+    SECURITY_AUDIT,
+    TARGET_SELECTION,
+    CATEGORY_WORKSPACE
 }
 
 @Composable
@@ -199,7 +201,7 @@ fun NexusRoot(
 
     val backStackController = remember {
         NexusBackStackController(
-            initialRoute = if (settings.hasCompletedOnboarding) NexusRoute.HOME else NexusRoute.ONBOARDING
+            initialRoute = if (settings.hasCompletedOnboarding) NexusRoute.TARGET_SELECTION else NexusRoute.ONBOARDING
         )
     }
     val route = backStackController.currentRoute
@@ -343,7 +345,7 @@ fun NexusRoot(
             isHubRoute = isHubRoute,
             activePanel = activePanel,
             isHomeActive = route == NexusRoute.HOME,
-            showNavigation = route != NexusRoute.ONBOARDING,
+            showNavigation = route != NexusRoute.ONBOARDING && route != NexusRoute.TARGET_SELECTION,
             onSelectPanel = ::openPanel,
             onHome = { selectHubTab(NexusRoute.HOME) },
             portraitHubBottomBar = {
@@ -433,7 +435,7 @@ private fun NexusScreenContent(
             onFinish = {
                 settings.hasCompletedOnboarding = true
                 settings.save()
-                onNavigate(NexusRoute.HOME)
+                onNavigate(NexusRoute.TARGET_SELECTION)
             }
         )
         NexusRoute.HOME -> HomeScreen(
@@ -718,6 +720,53 @@ private fun NexusScreenContent(
             coordinator = ecosystemCoordinator,
             onBack = onNavigateBack
         )
+        NexusRoute.TARGET_SELECTION -> com.novapad.bthid.ecosystem.TargetDeviceSelectionScreen(
+            coordinator = ecosystemCoordinator,
+            onSelectCategory = { cat ->
+                ecosystemCoordinator.selectTargetCategory(cat)
+                onNavigate(NexusRoute.CATEGORY_WORKSPACE)
+            },
+            onOpenTrustedDevices = { onNavigate(NexusRoute.ECOSYSTEM_DEVICES) },
+            onSkipToClassicHome = { onNavigate(NexusRoute.HOME) }
+        )
+        NexusRoute.CATEGORY_WORKSPACE -> {
+            val ecoState by ecosystemCoordinator.uiState.collectAsState()
+            val activeCat = ecoState.selectedCategory ?: com.novapad.bthid.ecosystem.TargetDeviceType.LAPTOP_PC
+            com.novapad.bthid.ecosystem.CategoryWorkspaceScreen(
+                category = activeCat,
+                coordinator = ecosystemCoordinator,
+                universalConnectionManager = universalConnectionManager,
+                onBackToSelection = {
+                    ecosystemCoordinator.clearTargetCategorySelection()
+                    onNavigateBack()
+                },
+                onSwitchDevice = { onNavigate(NexusRoute.ECOSYSTEM_DEVICES) },
+                onOpenQrPairing = { onNavigate(NexusRoute.PC_MONITOR) },
+                onOpenBluetoothDevices = { onNavigate(NexusRoute.DEVICES) },
+                onFeatureClick = { feature ->
+                    when (feature) {
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.WIRELESS_MOUSE,
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.REMOTE_TOUCHPAD -> onOpenMouse()
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.WIRELESS_KEYBOARD,
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.REMOTE_KEYBOARD -> onOpenKeyboard()
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.GYROSCOPE_AIR_MOUSE -> onOpenAirMouse()
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.PC_GAMEPAD,
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.MOBILE_GAMEPAD -> onOpenGamepad()
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.PC_MONITOR -> onNavigate(NexusRoute.PC_MONITOR)
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.WINDOWS_TOOLS -> onNavigate(NexusRoute.MY_PC)
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.FILE_TRANSFER,
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.CLIPBOARD_SHARING -> onNavigate(NexusRoute.TRANSFER_HUB)
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.SCREEN_SHARING,
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.MEDIA_CONTROL,
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.DEVICE_INFORMATION,
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.REMOTE_PHONE_CONTROL -> onNavigate(NexusRoute.MEDIA_NOTIFICATIONS)
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.MACRO_STUDIO -> onNavigate(NexusRoute.MACRO_STUDIO)
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.LAYOUT_STUDIO -> onNavigate(NexusRoute.LAYOUT_STUDIO)
+                        com.novapad.bthid.ecosystem.WorkspaceFeatureId.CONNECTION_MANAGEMENT -> onNavigate(NexusRoute.ECOSYSTEM_DEVICES)
+                    }
+                }
+            )
+        }
     }
 }
 

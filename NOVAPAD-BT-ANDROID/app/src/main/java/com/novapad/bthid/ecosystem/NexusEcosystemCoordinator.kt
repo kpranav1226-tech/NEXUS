@@ -45,6 +45,8 @@ data class DiscoveredPeer(
 
 data class EcosystemUiState(
     val localDeviceId: String = "",
+    val selectedCategory: TargetDeviceType? = null,
+    val workspaceConfiguration: WorkspaceConfiguration? = null,
     val activeTarget: NexusDeviceRecord? = null,
     val activeSession: NexusSession? = null,
     val activeManifest: CapabilityManifest? = null,
@@ -158,11 +160,22 @@ class NexusEcosystemCoordinator(
                     hidConnected = hidConnected
                 )
 
+                val wsConfig = cur.selectedCategory?.let { cat ->
+                    AdaptiveWorkspaceManager.buildWorkspace(
+                        selectedCategory = cat,
+                        manifest = nextManifest,
+                        session = cur.activeSession,
+                        resolvedCapabilities = resolved,
+                        connectionState = nextState
+                    )
+                }
+
                 _uiState.value = cur.copy(
                     trustedDevices = trusted,
                     activeTarget = nextTarget,
                     activeManifest = nextManifest,
                     resolvedCapabilities = resolved,
+                    workspaceConfiguration = wsConfig,
                     connectionState = nextState
                 )
             }
@@ -171,6 +184,54 @@ class NexusEcosystemCoordinator(
 
     fun registerExternalStreamStopper(stopper: () -> Unit) {
         onStopExternalStreams = stopper
+    }
+
+    fun selectTargetCategory(category: TargetDeviceType) {
+        val cur = _uiState.value
+        val activeMismatch = cur.activeTarget != null && (
+            (category == TargetDeviceType.MOBILE_PHONE && cur.activeTarget.deviceType != NexusDeviceType.ANDROID_PHONE) ||
+                (category == TargetDeviceType.LAPTOP_PC && cur.activeTarget.deviceType != NexusDeviceType.WINDOWS_PC)
+            )
+        if (activeMismatch) {
+            releaseInputsAndStopStreams()
+        }
+        val nextTarget = if (activeMismatch) null else cur.activeTarget
+        val nextManifest = if (activeMismatch) null else cur.activeManifest
+        val nextSession = if (activeMismatch) null else cur.activeSession
+        val nextState = if (activeMismatch) EcosystemConnectionState.DISCONNECTED else cur.connectionState
+        val nextResolved = if (activeMismatch) emptyList() else cur.resolvedCapabilities
+
+        val ws = AdaptiveWorkspaceManager.buildWorkspace(
+            selectedCategory = category,
+            manifest = nextManifest,
+            session = nextSession,
+            resolvedCapabilities = nextResolved,
+            connectionState = nextState
+        )
+        _uiState.value = cur.copy(
+            selectedCategory = category,
+            workspaceConfiguration = ws,
+            activeTarget = nextTarget,
+            activeManifest = nextManifest,
+            activeSession = nextSession,
+            resolvedCapabilities = nextResolved,
+            connectionState = nextState,
+            statusMessage = when (category) {
+                TargetDeviceType.MOBILE_PHONE -> "Discovering compatible Android smartphones..."
+                TargetDeviceType.LAPTOP_PC -> "Discovering compatible Windows PCs..."
+            }
+        )
+        when (category) {
+            TargetDeviceType.MOBILE_PHONE -> scanForAndroidPeers()
+            TargetDeviceType.LAPTOP_PC -> universalConnectionManager.scanAllTransports()
+        }
+    }
+
+    fun clearTargetCategorySelection() {
+        _uiState.value = _uiState.value.copy(
+            selectedCategory = null,
+            workspaceConfiguration = null
+        )
     }
 
     /**
@@ -352,6 +413,18 @@ class NexusEcosystemCoordinator(
         val manifestObj = manifestResp?.optJSONObject("manifest")
         if (manifestResp?.optBoolean("ok", false) == true && manifestObj != null) {
             val manifest = CapabilityManifest.fromJson(manifestObj)
+            val cat = _uiState.value.selectedCategory
+            if (cat != null) {
+                val (valid, reason) = AdaptiveWorkspaceManager.validateTargetMatchesCategory(cat, manifest)
+                if (!valid) {
+                    _uiState.value = _uiState.value.copy(
+                        connectionState = EcosystemConnectionState.FAILED,
+                        statusMessage = reason
+                    )
+                    security.recordAudit(security.localDeviceId, target.deviceId, "CATEGORY_MISMATCH_REJECTED", "REJECTED", reason)
+                    return
+                }
+            }
             val updated = target.copy(manifest = manifest, lastConnectedMs = System.currentTimeMillis())
             if (updated.trusted) security.registerOrUpdateDevice(updated)
             _uiState.value = _uiState.value.copy(

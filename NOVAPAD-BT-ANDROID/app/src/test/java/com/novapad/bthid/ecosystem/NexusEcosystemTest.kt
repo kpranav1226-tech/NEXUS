@@ -77,4 +77,47 @@ class NexusEcosystemTest {
         assertEquals(7, CapabilityAvailability.entries.size)
         assertEquals(NexusCapabilityId.INPUT_MOUSE, NexusCapabilityId.fromWireId("input.mouse"))
     }
+
+    @Test
+    fun adaptiveWorkspaceManager_isolatesMobileAndPcWorkspaces() {
+        val mobileWs = AdaptiveWorkspaceManager.buildWorkspace(
+            selectedCategory = TargetDeviceType.MOBILE_PHONE,
+            manifest = null,
+            session = null,
+            resolvedCapabilities = emptyList(),
+            connectionState = EcosystemConnectionState.DISCONNECTED
+        )
+        val mobileFeatures = mobileWs.features.map { it.feature }
+        assertFalse(mobileFeatures.contains(WorkspaceFeatureId.PC_MONITOR))
+        assertFalse(mobileFeatures.contains(WorkspaceFeatureId.WINDOWS_TOOLS))
+        assertTrue(mobileFeatures.contains(WorkspaceFeatureId.REMOTE_PHONE_CONTROL))
+        assertTrue(mobileFeatures.contains(WorkspaceFeatureId.DEVICE_INFORMATION))
+
+        val pcWs = AdaptiveWorkspaceManager.buildWorkspace(
+            selectedCategory = TargetDeviceType.LAPTOP_PC,
+            manifest = null,
+            session = null,
+            resolvedCapabilities = emptyList(),
+            connectionState = EcosystemConnectionState.DISCONNECTED
+        )
+        val pcFeatures = pcWs.features.map { it.feature }
+        assertTrue(pcFeatures.contains(WorkspaceFeatureId.PC_MONITOR))
+        assertTrue(pcFeatures.contains(WorkspaceFeatureId.WINDOWS_TOOLS))
+        assertTrue(pcFeatures.contains(WorkspaceFeatureId.GYROSCOPE_AIR_MOUSE))
+    }
+
+    @Test
+    fun adaptiveWorkspaceManager_validatesTargetCategoryMatch() {
+        val windowsManifest = CapabilityManifest(
+            deviceId = "pc-1",
+            displayName = "PRANAV-PC",
+            deviceType = NexusDeviceType.WINDOWS_PC,
+            platform = "windows",
+            osVersion = "Windows 11"
+        )
+        val (okPc, _) = AdaptiveWorkspaceManager.validateTargetMatchesCategory(TargetDeviceType.LAPTOP_PC, windowsManifest)
+        val (okMobile, _) = AdaptiveWorkspaceManager.validateTargetMatchesCategory(TargetDeviceType.MOBILE_PHONE, windowsManifest)
+        assertTrue(okPc)
+        assertFalse(okMobile)
+    }
 }
