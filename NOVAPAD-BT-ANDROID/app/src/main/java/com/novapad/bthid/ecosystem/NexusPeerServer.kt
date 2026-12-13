@@ -1,0 +1,375 @@
+package com.novapad.bthid.ecosystem
+
+import android.content.Context
+import android.media.AudioManager
+import android.os.Build
+import android.os.SystemClock
+import android.view.KeyEvent
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+data class PendingPeerApproval(
+    val requestId: String,
+    val peerDeviceId: String,
+    val peerName: String,
+    val peerModel: String,
+    val pairingCode: String,
+    val remoteIp: String,
+    val decision: CompletableDeferred<Boolean> = CompletableDeferred()
+)
+
+data class PeerServerUiState(
+    val isRunning: Boolean = false,
+    val port: Int = NexusPeerServer.DEFAULT_PEER_PORT,
+    val localIp: String = "",
+    val activePairingCode: String? = null,
+    val pendingApproval: PendingPeerApproval? = null,
+    val connectedPeerName: String? = null,
+    val lastEvent: String = "Peer host stopped"
+)
+
+/**
+ * Android-to-Android NEXUS Peer Host service.
+ * Enables another NEXUS Android phone to discover, pair with explicit approval,
+ * exchange capability manifests & device info, transfer files, push clipboard, and send media keys.
+ */
+class NexusPeerServer(
+    private val context: Context,
+    private val security: NexusSecurityEngine,
+    private val intelligence: DeviceIntelligenceEngine,
+    private val transferEngine: FileTransferEngine,
+    private val clipboardManager: UniversalClipboardManager
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _state = MutableStateFlow(PeerServerUiState())
+    val state: StateFlow<PeerServerUiState> = _state.asStateFlow()
+
+    private var serverSocket: ServerSocket? = null
+    private var discoverySocket: DatagramSocket? = null
+    private val activeChallenges = ConcurrentHashMap<String, String>() // challengeId -> 6-digit code
+    private val pendingApprovals = ConcurrentHashMap<String, PendingPeerApproval>()
+
+    fun start() {
+        if (_state.value.isRunning) return
+        val ip = resolveLocalIpv4()
+        _state.value = _state.value.copy(
+            isRunning = true,
+            localIp = ip,
+            lastEvent = "Peer host listening on $ip:$DEFAULT_PEER_PORT"
+        )
+        scope.launch { runTcpServer() }
+        scope.launch { runUdpDiscoveryResponder() }
+    }
+
+    fun stop() {
+        runCatching { serverSocket?.close() }
+        runCatching { discoverySocket?.close() }
+        serverSocket = null
+        discoverySocket = null
+        pendingApprovals.values.forEach { it.decision.complete(false) }
+        pendingApprovals.clear()
+        _state.value = _state.value.copy(
+            isRunning = false,
+            activePairingCode = null,
+            pendingApproval = null,
+            connectedPeerName = null,
+            lastEvent = "Peer host stopped"
+        )
+    }
+
+    fun generatePairingSession(): String {
+        val code = security.generateSixDigitCode()
+        val id = UUID.randomUUID().toString()
+        activeChallenges[id] = code
+        _state.value = _state.value.copy(
+            activePairingCode = code,
+            lastEvent = "Pairing code ready: $code"
+        )
+        return code
+    }
+
+    fun resolveApproval(requestId: String, approved: Boolean) {
+        val pending = pendingApprovals.remove(requestId) ?: return
+        pending.decision.complete(approved)
+        _state.value = _state.value.copy(
+            pendingApproval = null,
+            lastEvent = if (approved) "Approved ${pending.peerName}" else "Rejected ${pending.peerName}"
+        )
+    }
+
+    private suspend fun runTcpServer() {
+        try {
+            val srv = ServerSocket(DEFAULT_PEER_PORT)
+            serverSocket = srv
+            while (_state.value.isRunning && !srv.isClosed) {
+                val client = srv.accept()
+                scope.launch { handleClient(client) }
+            }
+        } catch (_: Exception) {
+            if (_state.value.isRunning) {
+                _state.value = _state.value.copy(isRunning = false, lastEvent = "Peer TCP host stopped")
+            }
+        }
+    }
+
+    private suspend fun runUdpDiscoveryResponder() {
+        try {
+            val sock = DatagramSocket(NexusProtocol.DISCOVERY_UDP_PORT).apply {
+                reuseAddress = true
+                broadcast = true
+            }
+            discoverySocket = sock
+            val buf = ByteArray(1024)
+            while (_state.value.isRunning && !sock.isClosed) {
+                val pkt = DatagramPacket(buf, buf.size)
+                sock.receive(pkt)
+                val msg = String(pkt.data, 0, pkt.length, Charsets.UTF_8).trim()
+                if (msg == "NEXUS_DISCOVER" || msg == "NEXUS_PEER_DISCOVER") {
+                    val reply = JSONObject().apply {
+                        put("service", "NEXUS_ANDROID_PEER")
+                        put("protocolVersion", NexusProtocol.PROTOCOL_VERSION)
+                        put("deviceId", security.localDeviceId)
+                        put("hostname", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                        put("os", "Android ${Build.VERSION.RELEASE}")
+                        put("deviceType", NexusDeviceType.ANDROID_PHONE.name)
+                        put("port", DEFAULT_PEER_PORT)
+                    }.toString().toByteArray(Charsets.UTF_8)
+                    sock.send(DatagramPacket(reply, reply.size, pkt.address, pkt.port))
+                }
+            }
+        } catch (_: Exception) {
+            // Port 47724 may already be bound by another local listener; peer TCP remains active.
+        }
+    }
+
+    private suspend fun handleClient(socket: Socket) {
+        socket.use { sock ->
+            sock.soTimeout = 30_000
+            val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
+            val writer = BufferedWriter(OutputStreamWriter(sock.getOutputStream(), Charsets.UTF_8))
+            val remoteIp = sock.inetAddress?.hostAddress ?: "unknown"
+
+            while (_state.value.isRunning && !sock.isClosed) {
+                val line = reader.readLine() ?: break
+                if (line.isBlank()) continue
+                val response = processMessage(line, remoteIp)
+                writer.write(response)
+                writer.newLine()
+                writer.flush()
+            }
+        }
+    }
+
+    internal suspend fun processMessage(raw: String, remoteIp: String): String {
+        val env = runCatching { NexusProtocol.Envelope.fromJson(raw) }.getOrElse {
+            return errorResponse("", "INVALID_ENVELOPE")
+        }
+        if (!security.checkAndMarkReplay(env.messageId)) {
+            return errorResponse(env.sessionId, "REPLAY_DETECTED")
+        }
+        val payload = env.payload
+        val peerId = payload.optString("deviceId", "")
+        val peerName = payload.optString("deviceName", "Android Peer")
+        val peerModel = payload.optString("model", "")
+
+        if (!security.checkRateLimit(peerId.ifBlank { remoteIp })) {
+            return errorResponse(env.sessionId, "RATE_LIMITED")
+        }
+
+        when (env.type) {
+            NexusProtocol.MessageType.PING -> {
+                return JSONObject().apply {
+                    put("ok", true)
+                    put("type", NexusProtocol.MessageType.PING)
+                    put("deviceId", security.localDeviceId)
+                    put("displayName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                    put("deviceType", NexusDeviceType.ANDROID_PHONE.name)
+                    put("osVersion", "Android ${Build.VERSION.RELEASE}")
+                    put("protocolVersion", NexusProtocol.PROTOCOL_VERSION)
+                }.toString()
+            }
+
+            NexusProtocol.MessageType.PAIR_CODE_REQUEST -> {
+                val submittedCode = payload.optString("code", "")
+                val expected = _state.value.activePairingCode
+                if (expected.isNullOrBlank() || submittedCode != expected) {
+                    security.recordAudit(peerId, security.localDeviceId, "PEER_PAIR_REJECTED", "DENIED", "Invalid code")
+                    return errorResponse(env.sessionId, "INVALID_PAIRING_CODE")
+                }
+
+                val reqId = UUID.randomUUID().toString()
+                val pending = PendingPeerApproval(
+                    requestId = reqId,
+                    peerDeviceId = peerId,
+                    peerName = peerName,
+                    peerModel = peerModel,
+                    pairingCode = submittedCode,
+                    remoteIp = remoteIp
+                )
+                pendingApprovals[reqId] = pending
+                _state.value = _state.value.copy(pendingApproval = pending)
+
+                val approved = withTimeoutOrNull(60_000L) { pending.decision.await() } ?: false
+                pendingApprovals.remove(reqId)
+                _state.value = _state.value.copy(pendingApproval = null)
+
+                if (!approved) {
+                    security.recordAudit(peerId, security.localDeviceId, "PEER_PAIR_DENIED", "DENIED", peerName)
+                    return errorResponse(env.sessionId, "PAIRING_REJECTED")
+                }
+
+                val issuedToken = security.generateOpaqueToken()
+                security.registerOrUpdateDevice(
+                    NexusDeviceRecord(
+                        deviceId = peerId,
+                        displayName = peerName,
+                        deviceType = NexusDeviceType.ANDROID_PHONE,
+                        platform = "android",
+                        model = peerModel,
+                        host = remoteIp,
+                        port = DEFAULT_PEER_PORT,
+                        authToken = issuedToken,
+                        trusted = true,
+                        lastConnectedMs = System.currentTimeMillis()
+                    )
+                )
+                _state.value = _state.value.copy(
+                    activePairingCode = null,
+                    connectedPeerName = peerName,
+                    lastEvent = "Paired with $peerName"
+                )
+                return JSONObject().apply {
+                    put("ok", true)
+                    put("type", NexusProtocol.MessageType.PAIR_CODE_COMPLETE)
+                    put("deviceId", security.localDeviceId)
+                    put("displayName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                    put("token", issuedToken)
+                    put("protocolVersion", NexusProtocol.PROTOCOL_VERSION)
+                }.toString()
+            }
+        }
+
+        // All other messages require an authenticated trusted token
+        val token = payload.optString("token", "")
+        if (!security.authenticatePeerToken(peerId, token)) {
+            security.recordAudit(peerId, security.localDeviceId, "PEER_AUTH_FAILED", "REJECTED", env.type)
+            return errorResponse(env.sessionId, "UNAUTHORIZED")
+        }
+
+        _state.value = _state.value.copy(connectedPeerName = peerName)
+
+        return when (env.type) {
+            NexusProtocol.MessageType.CAPABILITY_MANIFEST -> {
+                val manifest = intelligence.buildLocalManifest(
+                    deviceId = security.localDeviceId,
+                    bluetoothHidSupported = true,
+                    wifiAvailable = true,
+                    usbAvailable = false,
+                    notificationsGranted = NotificationSyncRepository.hasListenerPermission(context)
+                )
+                JSONObject().put("ok", true).put("manifest", manifest.toJson()).toString()
+            }
+
+            NexusProtocol.MessageType.DEVICE_INFO -> {
+                val info = intelligence.captureLocalTelemetry(
+                    deviceId = security.localDeviceId,
+                    displayName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+                )
+                JSONObject().put("ok", true).put("androidTelemetry", info.toJson()).toString()
+            }
+
+            NexusProtocol.MessageType.TRANSFER_OFFER ->
+                transferEngine.handleIncomingOffer(peerId, security.localDeviceId, payload).toString()
+
+            NexusProtocol.MessageType.TRANSFER_CHUNK ->
+                transferEngine.handleIncomingChunk(payload).toString()
+
+            NexusProtocol.MessageType.TRANSFER_COMPLETE ->
+                transferEngine.handleIncomingComplete(payload).toString()
+
+            NexusProtocol.MessageType.CLIPBOARD_PUSH -> {
+                val text = payload.optString("text", "")
+                val applied = clipboardManager.applyReceivedClipboard(text, peerName)
+                JSONObject().put("ok", applied).toString()
+            }
+
+            NexusProtocol.MessageType.MEDIA_ACTION -> {
+                val action = payload.optString("action", "")
+                val handled = dispatchMediaAction(action)
+                JSONObject().put("ok", handled).put("action", action).toString()
+            }
+
+            NexusProtocol.MessageType.SESSION_DISCONNECT -> {
+                _state.value = _state.value.copy(connectedPeerName = null, lastEvent = "$peerName disconnected")
+                JSONObject().put("ok", true).toString()
+            }
+
+            else -> errorResponse(env.sessionId, "UNKNOWN_TYPE:${env.type}")
+        }
+    }
+
+    private fun dispatchMediaAction(action: String): Boolean {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val keyCode = when (action.uppercase()) {
+            "PLAY_PAUSE" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            "NEXT" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "PREVIOUS" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            "STOP" -> KeyEvent.KEYCODE_MEDIA_STOP
+            "VOLUME_UP" -> {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                return true
+            }
+            "VOLUME_DOWN" -> {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                return true
+            }
+            else -> return false
+        }
+        val now = SystemClock.uptimeMillis()
+        am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+        am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+        return true
+    }
+
+    private fun errorResponse(sessionId: String, code: String): String =
+        JSONObject().apply {
+            put("ok", false)
+            put("sessionId", sessionId)
+            put("error", code)
+        }.toString()
+
+    private fun resolveLocalIpv4(): String {
+        return runCatching {
+            NetworkInterface.getNetworkInterfaces().toList()
+                .filter { !it.isLoopback && it.isUp }
+                .flatMap { it.inetAddresses.toList() }
+                .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
+                ?.hostAddress ?: "0.0.0.0"
+        }.getOrDefault("0.0.0.0")
+    }
+
+    companion object {
+        const val DEFAULT_PEER_PORT = 47726
+    }
+}

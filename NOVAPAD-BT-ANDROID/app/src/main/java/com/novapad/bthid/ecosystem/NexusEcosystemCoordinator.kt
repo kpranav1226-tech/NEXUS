@@ -1,0 +1,537 @@
+package com.novapad.bthid.ecosystem
+
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import com.novapad.bthid.bluetooth.BluetoothHidController
+import com.novapad.bthid.core.connections.TransportType
+import com.novapad.bthid.core.connections.UniversalConnectionManager
+import com.novapad.bthid.features.pcmonitor.MonitorConnectionState
+import com.novapad.bthid.features.pcmonitor.PairedPcProfile
+import com.novapad.bthid.features.pcmonitor.PcMonitorClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.UUID
+
+data class DiscoveredPeer(
+    val deviceId: String,
+    val displayName: String,
+    val deviceType: NexusDeviceType,
+    val osVersion: String,
+    val host: String,
+    val port: Int,
+    val lastSeenMs: Long = System.currentTimeMillis()
+)
+
+data class EcosystemUiState(
+    val localDeviceId: String = "",
+    val activeTarget: NexusDeviceRecord? = null,
+    val activeSession: NexusSession? = null,
+    val activeManifest: CapabilityManifest? = null,
+    val resolvedCapabilities: List<ResolvedCapability> = emptyList(),
+    val connectionState: EcosystemConnectionState = EcosystemConnectionState.DISCONNECTED,
+    val trustedDevices: List<NexusDeviceRecord> = emptyList(),
+    val discoveredPeers: List<DiscoveredPeer> = emptyList(),
+    val isScanningPeers: Boolean = false,
+    val peerTelemetry: AndroidDeviceTelemetry? = null,
+    val screenShareConsentGranted: Boolean = false,
+    val screenShareActive: Boolean = false,
+    val screenShareStatus: String = "Stopped (requires explicit consent)",
+    val statusMessage: String = "Select a Windows PC or Android Peer to begin"
+) {
+    val activeTargetType: NexusDeviceType
+        get() = activeTarget?.deviceType ?: NexusDeviceType.UNKNOWN
+
+    fun capabilityState(id: NexusCapabilityId): ResolvedCapability? =
+        resolvedCapabilities.firstOrNull { it.capability == id }
+}
+
+/**
+ * Central orchestrator for NEXUS Universal Device Ecosystem.
+ * Coordinates Windows PC targets, Android-to-Android peers, capability resolution,
+ * safe device switching, file transfer, clipboard, notifications, and emergency stop.
+ */
+class NexusEcosystemCoordinator(
+    private val context: Context,
+    private val hidController: BluetoothHidController,
+    private val pcMonitorClient: PcMonitorClient,
+    private val universalConnectionManager: UniversalConnectionManager
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    val security = NexusSecurityEngine(context.applicationContext)
+    val intelligence = DeviceIntelligenceEngine(context.applicationContext)
+    val transferEngine = FileTransferEngine(context.applicationContext)
+    val clipboardManager = UniversalClipboardManager(context.applicationContext)
+    val peerServer = NexusPeerServer(
+        context = context.applicationContext,
+        security = security,
+        intelligence = intelligence,
+        transferEngine = transferEngine,
+        clipboardManager = clipboardManager
+    )
+
+    private val _uiState = MutableStateFlow(
+        EcosystemUiState(localDeviceId = security.localDeviceId)
+    )
+    val uiState: StateFlow<EcosystemUiState> = _uiState.asStateFlow()
+
+    private var peerPollingJob: Job? = null
+    private var onStopExternalStreams: (() -> Unit)? = null
+
+    init {
+        scope.launch {
+            combine(
+                security.trustedDevices,
+                pcMonitorClient.uiState,
+                universalConnectionManager.snapshot
+            ) { trusted, pcMon, connSnap ->
+                Triple(trusted, pcMon, connSnap)
+            }.collect { (trusted, pcMon, connSnap) ->
+                val cur = _uiState.value
+                val active = cur.activeTarget
+
+                // Keep Windows PC state synchronized if a PC is active or connected
+                val pcConnected = pcMon.connectionState == MonitorConnectionState.CONNECTED
+                val hidConnected = connSnap.bluetoothHid.isConnected
+
+                val nextTarget = if (active == null && (pcConnected || hidConnected)) {
+                    val hostName = pcMon.snapshot?.hardware?.hostname
+                        ?: connSnap.bluetoothHid.deviceName
+                        ?: "Windows PC"
+                    NexusDeviceRecord(
+                        deviceId = "windows-active",
+                        displayName = hostName,
+                        deviceType = NexusDeviceType.WINDOWS_PC,
+                        platform = "windows",
+                        trusted = true
+                    )
+                } else {
+                    active
+                }
+
+                val nextState = when {
+                    nextTarget == null -> EcosystemConnectionState.DISCONNECTED
+                    nextTarget.deviceType == NexusDeviceType.WINDOWS_PC -> when {
+                        pcConnected && hidConnected -> EcosystemConnectionState.CONNECTED
+                        pcConnected || hidConnected -> EcosystemConnectionState.PARTIALLY_AUTHORIZED
+                        pcMon.connectionState == MonitorConnectionState.CONNECTING -> EcosystemConnectionState.AUTHENTICATING
+                        else -> cur.connectionState
+                    }
+                    else -> cur.connectionState
+                }
+
+                val nextManifest = when (nextTarget?.deviceType) {
+                    NexusDeviceType.WINDOWS_PC -> intelligence.buildDefaultWindowsManifest(
+                        deviceId = nextTarget.deviceId,
+                        hostname = nextTarget.displayName,
+                        hasBluetoothHid = true,
+                        hasTelemetryChannel = pcConnected
+                    )
+                    else -> cur.activeManifest ?: nextTarget?.manifest
+                }
+
+                val resolved = intelligence.resolveCapabilities(
+                    manifest = nextManifest,
+                    connectionState = nextState,
+                    activeTransport = connSnap.activeTelemetryTransport ?: if (hidConnected) TransportType.BLUETOOTH_HID else null,
+                    hidConnected = hidConnected
+                )
+
+                _uiState.value = cur.copy(
+                    trustedDevices = trusted,
+                    activeTarget = nextTarget,
+                    activeManifest = nextManifest,
+                    resolvedCapabilities = resolved,
+                    connectionState = nextState
+                )
+            }
+        }
+    }
+
+    fun registerExternalStreamStopper(stopper: () -> Unit) {
+        onStopExternalStreams = stopper
+    }
+
+    /**
+     * Safe device switching:
+     * 1. Release all active input controls.
+     * 2. Stop target-specific streams.
+     * 3. Close previous session safely.
+     * 4. Connect to the new target and load its capability manifest.
+     */
+    fun switchTargetDevice(target: NexusDeviceRecord) {
+        scope.launch {
+            releaseInputsAndStopStreams()
+            val prev = _uiState.value.activeTarget
+            if (prev != null && prev.deviceId != target.deviceId) {
+                if (prev.deviceType == NexusDeviceType.WINDOWS_PC) {
+                    pcMonitorClient.disconnect()
+                }
+                security.recordAudit(security.localDeviceId, prev.deviceId, "SESSION_CLOSED_FOR_SWITCH", "OK", prev.displayName)
+            }
+
+            _uiState.value = _uiState.value.copy(
+                activeTarget = target,
+                connectionState = EcosystemConnectionState.AUTHENTICATING,
+                peerTelemetry = null,
+                statusMessage = "Switching to ${target.displayName}..."
+            )
+
+            if (target.deviceType == NexusDeviceType.WINDOWS_PC) {
+                if (target.host.isNotBlank() && target.authToken.isNotBlank()) {
+                    pcMonitorClient.connect(
+                        PairedPcProfile(
+                            id = target.deviceId,
+                            companionId = target.deviceId,
+                            hostname = target.displayName,
+                            os = target.osVersion.ifBlank { "Windows" },
+                            host = target.host,
+                            port = target.port,
+                            token = target.authToken,
+                            certSha256 = target.certSha256
+                        )
+                    )
+                }
+                val manifest = intelligence.buildDefaultWindowsManifest(
+                    deviceId = target.deviceId,
+                    hostname = target.displayName,
+                    hasBluetoothHid = true,
+                    hasTelemetryChannel = target.host.isNotBlank()
+                )
+                _uiState.value = _uiState.value.copy(
+                    activeManifest = manifest,
+                    activeSession = NexusSession(
+                        sessionId = UUID.randomUUID().toString(),
+                        controllerId = security.localDeviceId,
+                        targetDeviceId = target.deviceId,
+                        transport = TransportType.SAME_WIFI,
+                        state = EcosystemConnectionState.CONNECTED
+                    ),
+                    connectionState = EcosystemConnectionState.CONNECTED,
+                    statusMessage = "Active workspace: ${target.displayName} (Windows PC)"
+                )
+            } else {
+                connectToAndroidPeer(target)
+            }
+        }
+    }
+
+    fun scanForAndroidPeers() {
+        if (_uiState.value.isScanningPeers) return
+        _uiState.value = _uiState.value.copy(isScanningPeers = true, statusMessage = "Scanning LAN for NEXUS peers...")
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                val results = mutableListOf<DiscoveredPeer>()
+                runCatching {
+                    DatagramSocket().use { sock ->
+                        sock.broadcast = true
+                        sock.soTimeout = 1500
+                        val req = "NEXUS_PEER_DISCOVER".toByteArray(Charsets.UTF_8)
+                        sock.send(DatagramPacket(req, req.size, InetAddress.getByName("255.255.255.255"), NexusProtocol.DISCOVERY_UDP_PORT))
+                        val buf = ByteArray(2048)
+                        val deadline = System.currentTimeMillis() + 1800L
+                        while (System.currentTimeMillis() < deadline) {
+                            val pkt = DatagramPacket(buf, buf.size)
+                            try {
+                                sock.receive(pkt)
+                            } catch (_: Exception) {
+                                break
+                            }
+                            val raw = String(pkt.data, 0, pkt.length, Charsets.UTF_8)
+                            val json = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+                            val devId = json.optString("deviceId")
+                            if (devId.isBlank() || devId == security.localDeviceId) continue
+                            if (json.optString("service") != "NEXUS_ANDROID_PEER") continue
+                            results.add(
+                                DiscoveredPeer(
+                                    deviceId = devId,
+                                    displayName = json.optString("hostname", "Android Peer"),
+                                    deviceType = NexusDeviceType.ANDROID_PHONE,
+                                    osVersion = json.optString("os", "Android"),
+                                    host = pkt.address.hostAddress ?: "",
+                                    port = json.optInt("port", NexusPeerServer.DEFAULT_PEER_PORT)
+                                )
+                            )
+                        }
+                    }
+                }
+                results.distinctBy { it.deviceId }
+            }
+            _uiState.value = _uiState.value.copy(
+                discoveredPeers = found,
+                isScanningPeers = false,
+                statusMessage = if (found.isEmpty()) "No Android peers found on LAN" else "Found ${found.size} Android peer(s)"
+            )
+        }
+    }
+
+    fun pairWithAndroidPeer(host: String, port: Int, code: String, oneSessionOnly: Boolean = false) {
+        scope.launch {
+            _uiState.value = _uiState.value.copy(
+                connectionState = EcosystemConnectionState.PAIRING,
+                statusMessage = "Requesting pairing approval on $host:$port..."
+            )
+            val result = withContext(Dispatchers.IO) {
+                val env = NexusProtocol.Envelope(
+                    type = NexusProtocol.MessageType.PAIR_CODE_REQUEST,
+                    payload = JSONObject().apply {
+                        put("deviceId", security.localDeviceId)
+                        put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                        put("model", Build.MODEL)
+                        put("code", code.trim())
+                    }
+                )
+                sendPeerEnvelope(host, port, env)
+            }
+            if (result != null && result.optBoolean("ok", false)) {
+                val peerId = result.optString("deviceId")
+                val peerName = result.optString("displayName", "Android Peer")
+                val token = result.optString("token")
+                val record = NexusDeviceRecord(
+                    deviceId = peerId,
+                    displayName = peerName,
+                    deviceType = NexusDeviceType.ANDROID_PHONE,
+                    platform = "android",
+                    host = host,
+                    port = port,
+                    authToken = token,
+                    trusted = !oneSessionOnly,
+                    oneSessionOnly = oneSessionOnly,
+                    lastConnectedMs = System.currentTimeMillis()
+                )
+                if (!oneSessionOnly) {
+                    security.registerOrUpdateDevice(record)
+                }
+                switchTargetDevice(record)
+            } else {
+                val err = result?.optString("error") ?: "Unable to reach $host:$port"
+                _uiState.value = _uiState.value.copy(
+                    connectionState = EcosystemConnectionState.FAILED,
+                    statusMessage = "Peer pairing failed: $err"
+                )
+            }
+        }
+    }
+
+    private suspend fun connectToAndroidPeer(target: NexusDeviceRecord) {
+        val manifestResp = withContext(Dispatchers.IO) {
+            sendPeerEnvelope(
+                target.host,
+                target.port,
+                NexusProtocol.Envelope(
+                    type = NexusProtocol.MessageType.CAPABILITY_MANIFEST,
+                    payload = JSONObject().apply {
+                        put("deviceId", security.localDeviceId)
+                        put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                        put("token", target.authToken)
+                    }
+                )
+            )
+        }
+        val manifestObj = manifestResp?.optJSONObject("manifest")
+        if (manifestResp?.optBoolean("ok", false) == true && manifestObj != null) {
+            val manifest = CapabilityManifest.fromJson(manifestObj)
+            val updated = target.copy(manifest = manifest, lastConnectedMs = System.currentTimeMillis())
+            if (updated.trusted) security.registerOrUpdateDevice(updated)
+            _uiState.value = _uiState.value.copy(
+                activeTarget = updated,
+                activeManifest = manifest,
+                activeSession = NexusSession(
+                    sessionId = UUID.randomUUID().toString(),
+                    controllerId = security.localDeviceId,
+                    targetDeviceId = updated.deviceId,
+                    transport = TransportType.SAME_WIFI,
+                    state = EcosystemConnectionState.CONNECTED
+                ),
+                connectionState = EcosystemConnectionState.CONNECTED,
+                statusMessage = "Connected to ${updated.displayName}"
+            )
+            startPeerTelemetryPolling(updated)
+        } else {
+            _uiState.value = _uiState.value.copy(
+                connectionState = EcosystemConnectionState.FAILED,
+                statusMessage = "Peer auth failed: ${manifestResp?.optString("error") ?: "Offline"}"
+            )
+        }
+    }
+
+    private fun startPeerTelemetryPolling(target: NexusDeviceRecord) {
+        peerPollingJob?.cancel()
+        peerPollingJob = scope.launch {
+            while (isActive && _uiState.value.activeTarget?.deviceId == target.deviceId) {
+                val resp = withContext(Dispatchers.IO) {
+                    sendPeerEnvelope(
+                        target.host,
+                        target.port,
+                        NexusProtocol.Envelope(
+                            type = NexusProtocol.MessageType.DEVICE_INFO,
+                            payload = JSONObject().apply {
+                                put("deviceId", security.localDeviceId)
+                                put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                                put("token", target.authToken)
+                            }
+                        )
+                    )
+                }
+                val telObj = resp?.optJSONObject("androidTelemetry")
+                if (telObj != null) {
+                    _uiState.value = _uiState.value.copy(
+                        peerTelemetry = AndroidDeviceTelemetry.fromJson(telObj)
+                    )
+                }
+                delay(3000L)
+            }
+        }
+    }
+
+    fun sendFilesToActiveTarget(uris: List<Uri>) {
+        val target = _uiState.value.activeTarget ?: return
+        if (target.deviceType != NexusDeviceType.ANDROID_PHONE || target.host.isBlank()) return
+        transferEngine.enqueueSendUris(uris, security.localDeviceId, target.deviceId) { env ->
+            withContext(Dispatchers.IO) {
+                val augmented = env.payload.apply {
+                    put("deviceId", security.localDeviceId)
+                    put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                    put("token", target.authToken)
+                }
+                val resp = sendPeerEnvelope(target.host, target.port, env.copy(payload = augmented))
+                resp?.optBoolean("ok", false) == true
+            }
+        }
+    }
+
+    fun pushClipboardToActiveTarget() {
+        val text = clipboardManager.readForegroundClipboardText() ?: run {
+            _uiState.value = _uiState.value.copy(statusMessage = "Clipboard is empty or sync disabled")
+            return
+        }
+        val target = _uiState.value.activeTarget ?: run {
+            _uiState.value = _uiState.value.copy(statusMessage = "No active target device")
+            return
+        }
+        if (target.deviceType == NexusDeviceType.ANDROID_PHONE && target.host.isNotBlank()) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    val env = NexusProtocol.Envelope(
+                        type = NexusProtocol.MessageType.CLIPBOARD_PUSH,
+                        payload = JSONObject().apply {
+                            put("deviceId", security.localDeviceId)
+                            put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                            put("token", target.authToken)
+                            put("text", text)
+                        }
+                    )
+                    sendPeerEnvelope(target.host, target.port, env)?.optBoolean("ok", false) == true
+                }
+                if (ok) {
+                    clipboardManager.recordSent(text, target.displayName)
+                    _uiState.value = _uiState.value.copy(statusMessage = "Clipboard sent to ${target.displayName}")
+                }
+            }
+        } else {
+            clipboardManager.recordSent(text, target.displayName)
+            _uiState.value = _uiState.value.copy(statusMessage = "Clipboard queued (${text.length} chars)")
+        }
+    }
+
+    fun sendMediaActionToPeer(action: String) {
+        val target = _uiState.value.activeTarget ?: return
+        if (target.deviceType != NexusDeviceType.ANDROID_PHONE || target.host.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            sendPeerEnvelope(
+                target.host,
+                target.port,
+                NexusProtocol.Envelope(
+                    type = NexusProtocol.MessageType.MEDIA_ACTION,
+                    payload = JSONObject().apply {
+                        put("deviceId", security.localDeviceId)
+                        put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                        put("token", target.authToken)
+                        put("action", action)
+                    }
+                )
+            )
+        }
+    }
+
+    fun updateScreenShareConsent(granted: Boolean, active: Boolean) {
+        _uiState.value = _uiState.value.copy(
+            screenShareConsentGranted = granted,
+            screenShareActive = active,
+            screenShareStatus = when {
+                active -> "Active (MediaProjection consent granted)"
+                granted -> "Consent granted (Paused/Ready)"
+                else -> "Stopped (requires explicit consent)"
+            }
+        )
+    }
+
+    fun emergencyStopAllConnections() {
+        releaseInputsAndStopStreams()
+        pcMonitorClient.disconnect()
+        peerServer.stop()
+        universalConnectionManager.disconnectTelemetryOnly()
+        security.recordAudit(
+            actorDeviceId = security.localDeviceId,
+            targetDeviceId = _uiState.value.activeTarget?.deviceId ?: "ALL",
+            action = "EMERGENCY_STOP_ALL",
+            result = "OK",
+            detail = "Released inputs and closed all active sessions"
+        )
+        _uiState.value = _uiState.value.copy(
+            activeTarget = null,
+            activeSession = null,
+            activeManifest = null,
+            peerTelemetry = null,
+            connectionState = EcosystemConnectionState.DISCONNECTED,
+            screenShareActive = false,
+            screenShareStatus = "Stopped by Emergency Stop",
+            statusMessage = "Emergency Stop: all inputs released & sessions closed"
+        )
+    }
+
+    private fun releaseInputsAndStopStreams() {
+        hidController.emergencyReleaseAll()
+        peerPollingJob?.cancel()
+        peerPollingJob = null
+        onStopExternalStreams?.invoke()
+        updateScreenShareConsent(_uiState.value.screenShareConsentGranted, active = false)
+    }
+
+    private fun sendPeerEnvelope(host: String, port: Int, env: NexusProtocol.Envelope): JSONObject? {
+        return runCatching {
+            Socket().use { sock ->
+                sock.connect(InetSocketAddress(host, port), 4000)
+                sock.soTimeout = 10_000
+                val writer = BufferedWriter(OutputStreamWriter(sock.getOutputStream(), Charsets.UTF_8))
+                val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
+                writer.write(env.toWireString())
+                writer.newLine()
+                writer.flush()
+                val resp = reader.readLine() ?: return null
+                JSONObject(resp)
+            }
+        }.getOrNull()
+    }
+}

@@ -15,10 +15,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.DevicesOther
 import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MedicalServices
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,7 +45,11 @@ fun ToolsDirectoryScreen(
     onOpenConnectionDoctor: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenProTools: () -> Unit,
-    onOpenMacros: () -> Unit
+    onOpenMacros: () -> Unit,
+    onOpenEcosystemDevices: () -> Unit = onOpenDevices,
+    onOpenTransferHub: () -> Unit = {},
+    onOpenMediaNotifications: () -> Unit = {},
+    onOpenSecurityAudit: () -> Unit = {}
 ) {
     Box(
         modifier = Modifier
@@ -68,6 +76,30 @@ fun ToolsDirectoryScreen(
                 Text("System tools & optimization", color = NexusTextSecondary, fontSize = 13.sp)
             }
 
+            NexusActionRowCard(
+                title = "Universal Devices & Peer Hub",
+                subtitle = "Switch PC/Android targets, pair phones & Emergency Stop",
+                icon = Icons.Outlined.DevicesOther,
+                onClick = onOpenEcosystemDevices
+            )
+            NexusActionRowCard(
+                title = "File Transfer & Clipboard",
+                subtitle = "Multi-file SHA-256 transfers & user-initiated clipboard",
+                icon = Icons.Outlined.SwapHoriz,
+                onClick = onOpenTransferHub
+            )
+            NexusActionRowCard(
+                title = "Phone Media, Screen & Alerts",
+                subtitle = "Android peer telemetry, consent screen share & notifications",
+                icon = Icons.Outlined.NotificationsActive,
+                onClick = onOpenMediaNotifications
+            )
+            NexusActionRowCard(
+                title = "Security & Audit Log",
+                subtitle = "Device identity, replay protection & session audit",
+                icon = Icons.Outlined.Security,
+                onClick = onOpenSecurityAudit
+            )
             NexusActionRowCard(
                 title = "Performance Analyzer",
                 subtitle = "Analyze live CPU, RAM, GPU & network graphs",

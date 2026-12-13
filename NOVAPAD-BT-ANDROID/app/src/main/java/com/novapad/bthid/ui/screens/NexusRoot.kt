@@ -77,7 +77,11 @@ enum class NexusRoute {
     TOOLS_DIR,
     MY_PC,
     AUTOMATION,
-    THEME_STUDIO
+    THEME_STUDIO,
+    ECOSYSTEM_DEVICES,
+    TRANSFER_HUB,
+    MEDIA_NOTIFICATIONS,
+    SECURITY_AUDIT
 }
 
 @Composable
@@ -120,6 +124,16 @@ fun NexusRoot(
             monitorRepo = pcMonitorRepo,
             monitorClient = pcMonitorClient
         )
+    }
+    val ecosystemCoordinator = remember {
+        com.novapad.bthid.ecosystem.NexusEcosystemCoordinator(
+            context = context.applicationContext,
+            hidController = hidController,
+            pcMonitorClient = pcMonitorClient,
+            universalConnectionManager = universalConnectionManager
+        ).apply {
+            registerExternalStreamStopper { airMouseEngine.stop() }
+        }
     }
 
     val startupDiscovery = remember {
@@ -176,6 +190,7 @@ fun NexusRoot(
             startupDiscovery.stopScan()
             airMouseEngine.cleanup()
             pcMonitorClient.disconnect()
+            ecosystemCoordinator.peerServer.stop()
             universalConnectionManager.cleanup()
         }
     }
@@ -353,6 +368,7 @@ fun NexusRoot(
                     pcMonitorRepo = pcMonitorRepo,
                     pcMonitorClient = pcMonitorClient,
                     universalConnectionManager = universalConnectionManager,
+                    ecosystemCoordinator = ecosystemCoordinator,
                     themeRepo = themeRepo,
                     hasPermissions = hasPermissions,
                     onRequestPermissions = onRequestPermissions,
@@ -396,6 +412,7 @@ private fun NexusScreenContent(
     pcMonitorRepo: com.novapad.bthid.features.pcmonitor.PcMonitorRepository,
     pcMonitorClient: com.novapad.bthid.features.pcmonitor.PcMonitorClient,
     universalConnectionManager: com.novapad.bthid.core.connections.UniversalConnectionManager,
+    ecosystemCoordinator: com.novapad.bthid.ecosystem.NexusEcosystemCoordinator,
     themeRepo: ThemeRepository,
     hasPermissions: Boolean,
     onRequestPermissions: () -> Unit,
@@ -660,7 +677,11 @@ private fun NexusScreenContent(
             onOpenConnectionDoctor = { onNavigate(NexusRoute.CONNECTION_DOCTOR) },
             onOpenDevices = { onNavigate(NexusRoute.CONNECTIONS) },
             onOpenProTools = { onNavigate(NexusRoute.PRO_TOOLS) },
-            onOpenMacros = { onNavigate(NexusRoute.MACRO_STUDIO) }
+            onOpenMacros = { onNavigate(NexusRoute.MACRO_STUDIO) },
+            onOpenEcosystemDevices = { onNavigate(NexusRoute.ECOSYSTEM_DEVICES) },
+            onOpenTransferHub = { onNavigate(NexusRoute.TRANSFER_HUB) },
+            onOpenMediaNotifications = { onNavigate(NexusRoute.MEDIA_NOTIFICATIONS) },
+            onOpenSecurityAudit = { onNavigate(NexusRoute.SECURITY_AUDIT) }
         )
         NexusRoute.MY_PC -> MyPcScreen(
             monitorClient = pcMonitorClient,
@@ -675,6 +696,26 @@ private fun NexusScreenContent(
         )
         NexusRoute.THEME_STUDIO -> ThemeStudioScreen(
             themeRepo = themeRepo,
+            onBack = onNavigateBack
+        )
+        NexusRoute.ECOSYSTEM_DEVICES -> com.novapad.bthid.ecosystem.EcosystemDevicesScreen(
+            coordinator = ecosystemCoordinator,
+            onBack = onNavigateBack,
+            onOpenTransfer = { onNavigate(NexusRoute.TRANSFER_HUB) },
+            onOpenMediaNotifications = { onNavigate(NexusRoute.MEDIA_NOTIFICATIONS) },
+            onOpenSecurityAudit = { onNavigate(NexusRoute.SECURITY_AUDIT) },
+            onOpenPcConnections = { onNavigate(NexusRoute.CONNECTIONS) }
+        )
+        NexusRoute.TRANSFER_HUB -> com.novapad.bthid.ecosystem.TransferAndClipboardScreen(
+            coordinator = ecosystemCoordinator,
+            onBack = onNavigateBack
+        )
+        NexusRoute.MEDIA_NOTIFICATIONS -> com.novapad.bthid.ecosystem.MediaAndNotificationsScreen(
+            coordinator = ecosystemCoordinator,
+            onBack = onNavigateBack
+        )
+        NexusRoute.SECURITY_AUDIT -> com.novapad.bthid.ecosystem.SecurityAuditScreen(
+            coordinator = ecosystemCoordinator,
             onBack = onNavigateBack
         )
     }
