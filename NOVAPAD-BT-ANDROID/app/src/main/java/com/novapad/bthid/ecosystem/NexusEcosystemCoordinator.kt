@@ -361,7 +361,7 @@ class NexusEcosystemCoordinator(
                 connectionState = EcosystemConnectionState.PAIRING,
                 statusMessage = "Requesting pairing approval on $host:$port..."
             )
-            val result = withContext(Dispatchers.IO) {
+            val (result, errDetail) = withContext(Dispatchers.IO) {
                 val env = NexusProtocol.Envelope(
                     type = NexusProtocol.MessageType.PAIR_CODE_REQUEST,
                     payload = JSONObject().apply {
@@ -371,7 +371,7 @@ class NexusEcosystemCoordinator(
                         put("code", code.trim())
                     }
                 )
-                sendPeerEnvelope(host, port, env)
+                sendPeerEnvelopeDetailed(host, port, env, readTimeoutMs = 65_000)
             }
             if (result != null && result.optBoolean("ok", false)) {
                 val peerId = result.optString("deviceId")
@@ -394,7 +394,7 @@ class NexusEcosystemCoordinator(
                 }
                 switchTargetDevice(record)
             } else {
-                val err = result?.optString("error") ?: "Unable to reach $host:$port"
+                val err = result?.optString("error") ?: errDetail ?: "Unable to reach $host:$port"
                 _uiState.value = _uiState.value.copy(
                     connectionState = EcosystemConnectionState.FAILED,
                     statusMessage = "Peer pairing failed: $err"
@@ -748,19 +748,39 @@ class NexusEcosystemCoordinator(
         updateScreenShareConsent(_uiState.value.screenShareConsentGranted, active = false)
     }
 
-    private fun sendPeerEnvelope(host: String, port: Int, env: NexusProtocol.Envelope): JSONObject? {
-        return runCatching {
+    private fun sendPeerEnvelope(
+        host: String,
+        port: Int,
+        env: NexusProtocol.Envelope,
+        readTimeoutMs: Int = 10_000
+    ): JSONObject? = sendPeerEnvelopeDetailed(host, port, env, readTimeoutMs).first
+
+    private fun sendPeerEnvelopeDetailed(
+        host: String,
+        port: Int,
+        env: NexusProtocol.Envelope,
+        readTimeoutMs: Int = 10_000
+    ): Pair<JSONObject?, String?> {
+        return try {
             Socket().use { sock ->
-                sock.connect(InetSocketAddress(host, port), 4000)
-                sock.soTimeout = 10_000
+                sock.connect(InetSocketAddress(host, port), 5000)
+                sock.soTimeout = readTimeoutMs
                 val writer = BufferedWriter(OutputStreamWriter(sock.getOutputStream(), Charsets.UTF_8))
                 val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
                 writer.write(env.toWireString())
                 writer.newLine()
                 writer.flush()
-                val resp = reader.readLine() ?: return null
-                JSONObject(resp)
+                val resp = reader.readLine() ?: return null to "Target closed connection without response"
+                JSONObject(resp) to null
             }
-        }.getOrNull()
+        } catch (e: Exception) {
+            val hint = when (e) {
+                is java.net.ConnectException -> "Connection refused on $host:$port (keep 'Show My QR Code' open on target phone)"
+                is java.net.NoRouteToHostException -> "No route to $host:$port (same Wi-Fi required; router AP/Client Isolation may block peer-to-peer traffic)"
+                is java.net.SocketTimeoutException -> "Timed out reaching $host:$port (check Wi-Fi or router Client Isolation)"
+                else -> "${e.javaClass.simpleName}: ${e.message ?: "Unable to reach $host:$port"}"
+            }
+            null to hint
+        }
     }
 }

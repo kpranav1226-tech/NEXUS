@@ -22,6 +22,7 @@ import java.io.OutputStreamWriter
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
@@ -120,15 +121,21 @@ class NexusPeerServer(
 
     private suspend fun runTcpServer() {
         try {
-            val srv = ServerSocket(DEFAULT_PEER_PORT)
+            val srv = ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(DEFAULT_PEER_PORT))
+            }
             serverSocket = srv
             while (_state.value.isRunning && !srv.isClosed) {
                 val client = srv.accept()
                 scope.launch { handleClient(client) }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             if (_state.value.isRunning) {
-                _state.value = _state.value.copy(isRunning = false, lastEvent = "Peer TCP host stopped")
+                _state.value = _state.value.copy(
+                    isRunning = false,
+                    lastEvent = "Peer TCP host failed (${e.javaClass.simpleName}: ${e.message})"
+                )
             }
         }
     }
@@ -444,9 +451,10 @@ class NexusPeerServer(
 
     private fun resolveLocalIpv4(): String {
         return runCatching {
-            NetworkInterface.getNetworkInterfaces().toList()
+            val ifaces = NetworkInterface.getNetworkInterfaces().toList()
                 .filter { !it.isLoopback && it.isUp }
-                .flatMap { it.inetAddresses.toList() }
+            val wlanFirst = ifaces.sortedByDescending { it.name.startsWith("wlan", ignoreCase = true) }
+            wlanFirst.flatMap { it.inetAddresses.toList() }
                 .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
                 ?.hostAddress ?: "0.0.0.0"
         }.getOrDefault("0.0.0.0")
