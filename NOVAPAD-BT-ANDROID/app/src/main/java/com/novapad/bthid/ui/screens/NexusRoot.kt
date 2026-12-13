@@ -83,7 +83,14 @@ enum class NexusRoute {
     MEDIA_NOTIFICATIONS,
     SECURITY_AUDIT,
     TARGET_SELECTION,
-    CATEGORY_WORKSPACE
+    CATEGORY_WORKSPACE,
+    MOBILE_DISCOVERY,
+    MOBILE_CONNECTION_REQUEST,
+    MOBILE_DASHBOARD,
+    MOBILE_REMOTE_CONTROL,
+    MOBILE_GAMEPAD,
+    MOBILE_SCREEN_SHARE,
+    MOBILE_FILE_TRANSFER
 }
 
 @Composable
@@ -198,6 +205,9 @@ fun NexusRoot(
     }
 
     var startupSplashCompleted by rememberSaveable { mutableStateOf(false) }
+    var selectedMobileCandidate by remember {
+        mutableStateOf<com.novapad.bthid.ecosystem.mobile.MobileCandidateTarget?>(null)
+    }
 
     val backStackController = remember {
         NexusBackStackController(
@@ -345,7 +355,17 @@ fun NexusRoot(
             isHubRoute = isHubRoute,
             activePanel = activePanel,
             isHomeActive = route == NexusRoute.HOME,
-            showNavigation = route != NexusRoute.ONBOARDING && route != NexusRoute.TARGET_SELECTION,
+            showNavigation = route !in setOf(
+                NexusRoute.ONBOARDING,
+                NexusRoute.TARGET_SELECTION,
+                NexusRoute.MOBILE_DISCOVERY,
+                NexusRoute.MOBILE_CONNECTION_REQUEST,
+                NexusRoute.MOBILE_DASHBOARD,
+                NexusRoute.MOBILE_REMOTE_CONTROL,
+                NexusRoute.MOBILE_GAMEPAD,
+                NexusRoute.MOBILE_SCREEN_SHARE,
+                NexusRoute.MOBILE_FILE_TRANSFER
+            ),
             onSelectPanel = ::openPanel,
             onHome = { selectHubTab(NexusRoute.HOME) },
             portraitHubBottomBar = {
@@ -371,6 +391,8 @@ fun NexusRoot(
                     pcMonitorClient = pcMonitorClient,
                     universalConnectionManager = universalConnectionManager,
                     ecosystemCoordinator = ecosystemCoordinator,
+                    selectedMobileCandidate = selectedMobileCandidate,
+                    onSelectMobileCandidate = { selectedMobileCandidate = it },
                     themeRepo = themeRepo,
                     hasPermissions = hasPermissions,
                     onRequestPermissions = onRequestPermissions,
@@ -415,6 +437,8 @@ private fun NexusScreenContent(
     pcMonitorClient: com.novapad.bthid.features.pcmonitor.PcMonitorClient,
     universalConnectionManager: com.novapad.bthid.core.connections.UniversalConnectionManager,
     ecosystemCoordinator: com.novapad.bthid.ecosystem.NexusEcosystemCoordinator,
+    selectedMobileCandidate: com.novapad.bthid.ecosystem.mobile.MobileCandidateTarget?,
+    onSelectMobileCandidate: (com.novapad.bthid.ecosystem.mobile.MobileCandidateTarget) -> Unit,
     themeRepo: ThemeRepository,
     hasPermissions: Boolean,
     onRequestPermissions: () -> Unit,
@@ -720,14 +744,67 @@ private fun NexusScreenContent(
             coordinator = ecosystemCoordinator,
             onBack = onNavigateBack
         )
-        NexusRoute.TARGET_SELECTION -> com.novapad.bthid.ecosystem.TargetDeviceSelectionScreen(
-            coordinator = ecosystemCoordinator,
-            onSelectCategory = { cat ->
-                ecosystemCoordinator.selectTargetCategory(cat)
+        NexusRoute.TARGET_SELECTION -> com.novapad.bthid.ecosystem.mobile.MobileDeviceSelectionScreen(
+            onSelectMobilePhone = { onNavigate(NexusRoute.MOBILE_DISCOVERY) },
+            onSelectLaptopPc = {
+                ecosystemCoordinator.selectTargetCategory(com.novapad.bthid.ecosystem.TargetDeviceType.LAPTOP_PC)
                 onNavigate(NexusRoute.CATEGORY_WORKSPACE)
-            },
-            onOpenTrustedDevices = { onNavigate(NexusRoute.ECOSYSTEM_DEVICES) },
-            onSkipToClassicHome = { onNavigate(NexusRoute.HOME) }
+            }
+        )
+        NexusRoute.MOBILE_DISCOVERY -> com.novapad.bthid.ecosystem.mobile.MobileDeviceDiscoveryScreen(
+            coordinator = ecosystemCoordinator,
+            onBack = onNavigateBack,
+            onSelectCandidate = { cand ->
+                onSelectMobileCandidate(cand)
+                onNavigate(NexusRoute.MOBILE_CONNECTION_REQUEST)
+            }
+        )
+        NexusRoute.MOBILE_CONNECTION_REQUEST -> {
+            val cand = selectedMobileCandidate ?: com.novapad.bthid.ecosystem.mobile.MobileCandidateTarget(
+                deviceId = "unknown",
+                displayName = "Android Device",
+                model = "Android",
+                androidVersion = "Android",
+                host = ""
+            )
+            com.novapad.bthid.ecosystem.mobile.MobileConnectionRequestScreen(
+                candidate = cand,
+                coordinator = ecosystemCoordinator,
+                onBack = onNavigateBack,
+                onConnected = { onNavigate(NexusRoute.MOBILE_DASHBOARD) }
+            )
+        }
+        NexusRoute.MOBILE_DASHBOARD -> com.novapad.bthid.ecosystem.mobile.MobileDashboardScreen(
+            coordinator = ecosystemCoordinator,
+            onBack = onNavigateBack,
+            onSwitchDevice = { onNavigate(NexusRoute.MOBILE_DISCOVERY) },
+            onOpenRemoteControl = { onNavigate(NexusRoute.MOBILE_REMOTE_CONTROL) },
+            onOpenGamepad = { onNavigate(NexusRoute.MOBILE_GAMEPAD) },
+            onOpenScreenShare = { onNavigate(NexusRoute.MOBILE_SCREEN_SHARE) },
+            onOpenFileTransfer = { onNavigate(NexusRoute.MOBILE_FILE_TRANSFER) },
+            onOpenClipboard = { onNavigate(NexusRoute.TRANSFER_HUB) },
+            onOpenMediaControl = { onNavigate(NexusRoute.MEDIA_NOTIFICATIONS) },
+            onOpenDeviceInfo = { onNavigate(NexusRoute.MEDIA_NOTIFICATIONS) },
+            onOpenTools = { onNavigate(NexusRoute.ECOSYSTEM_DEVICES) },
+            onOpenSettings = { onNavigate(NexusRoute.SETTINGS) }
+        )
+        NexusRoute.MOBILE_REMOTE_CONTROL -> com.novapad.bthid.ecosystem.mobile.MobileRemoteControlScreen(
+            hidController = hidController,
+            coordinator = ecosystemCoordinator,
+            onBack = onNavigateBack,
+            onOpenSettings = { onNavigate(NexusRoute.SETTINGS) }
+        )
+        NexusRoute.MOBILE_GAMEPAD -> com.novapad.bthid.ecosystem.mobile.MobileGamepadScreen(
+            hidController = hidController,
+            onBack = onNavigateBack
+        )
+        NexusRoute.MOBILE_SCREEN_SHARE -> com.novapad.bthid.ecosystem.mobile.MobileScreenShareScreen(
+            coordinator = ecosystemCoordinator,
+            onBack = onNavigateBack
+        )
+        NexusRoute.MOBILE_FILE_TRANSFER -> com.novapad.bthid.ecosystem.mobile.MobileFileTransferScreen(
+            coordinator = ecosystemCoordinator,
+            onBack = onNavigateBack
         )
         NexusRoute.CATEGORY_WORKSPACE -> {
             val ecoState by ecosystemCoordinator.uiState.collectAsState()
