@@ -2,10 +2,15 @@ package com.novapad.bthid.ecosystem.mobile
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
 import android.media.projection.MediaProjectionManager
+import android.provider.Settings
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,8 +31,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -42,6 +49,7 @@ import kotlinx.coroutines.launch
 import com.novapad.bthid.ecosystem.NexusEcosystemCoordinator
 import com.novapad.bthid.ecosystem.TransferDirection
 import com.novapad.bthid.ecosystem.TransferState
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -96,7 +104,13 @@ fun MobileRemoteControlScreen(
                             .border(1.dp, MobileColors.Border, RoundedCornerShape(18.dp))
                             .pointerInput(Unit) {
                                 detectTapGestures(
-                                    onTap = { hidController.tapMouseButton(0) },
+                                    onTap = {
+                                        if (btState == HidConnectionState.CONNECTED) {
+                                            hidController.tapMouseButton(0)
+                                        } else {
+                                            coordinator.sendPeerPointerClick(0.5f, 0.5f)
+                                        }
+                                    },
                                     onDoubleTap = { hidController.doubleTapMouseButton(0) }
                                 )
                             }
@@ -105,8 +119,10 @@ fun MobileRemoteControlScreen(
                                     change.consume()
                                     val dx = dragAmount.x.roundToInt().coerceIn(-45, 45)
                                     val dy = dragAmount.y.roundToInt().coerceIn(-45, 45)
-                                    if (dx != 0 || dy != 0) {
+                                    if (btState == HidConnectionState.CONNECTED && (dx != 0 || dy != 0)) {
                                         hidController.moveMouse(dx, dy)
+                                    } else if (dx != 0 || dy != 0) {
+                                        coordinator.sendPeerPointerMove(dx / 45f, dy / 45f)
                                     }
                                 }
                             },
@@ -190,27 +206,53 @@ fun MobileRemoteControlScreen(
                                 text = "Back",
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    hidController.setKey(HidKeycodes.KEY_ESC, true)
-                                    hidController.setKey(HidKeycodes.KEY_ESC, false)
+                                    if (btState == HidConnectionState.CONNECTED) {
+                                        hidController.setKey(HidKeycodes.KEY_ESC, true)
+                                        hidController.setKey(HidKeycodes.KEY_ESC, false)
+                                    } else {
+                                        coordinator.sendPeerNavAction("BACK") { err ->
+                                            Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
                                 }
                             )
                             NexusSecondaryButton(
                                 text = "Home",
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    hidController.setKey(HidKeycodes.KEY_HOME, true)
-                                    hidController.setKey(HidKeycodes.KEY_HOME, false)
+                                    if (btState == HidConnectionState.CONNECTED) {
+                                        hidController.setKey(HidKeycodes.KEY_HOME, true)
+                                        hidController.setKey(HidKeycodes.KEY_HOME, false)
+                                    } else {
+                                        coordinator.sendPeerNavAction("HOME") { err ->
+                                            Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
                                 }
                             )
                             NexusSecondaryButton(
                                 text = "Recents",
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    hidController.setModifier(HidKeycodes.MOD_LEFT_ALT, true)
-                                    hidController.setKey(HidKeycodes.KEY_TAB, true)
-                                    hidController.setKey(HidKeycodes.KEY_TAB, false)
-                                    hidController.setModifier(HidKeycodes.MOD_LEFT_ALT, false)
+                                    if (btState == HidConnectionState.CONNECTED) {
+                                        hidController.setModifier(HidKeycodes.MOD_LEFT_ALT, true)
+                                        hidController.setKey(HidKeycodes.KEY_TAB, true)
+                                        hidController.setKey(HidKeycodes.KEY_TAB, false)
+                                        hidController.setModifier(HidKeycodes.MOD_LEFT_ALT, false)
+                                    } else {
+                                        coordinator.sendPeerNavAction("RECENTS") { err ->
+                                            Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
                                 }
+                            )
+                        }
+                        if (!eco.peerAccessibilityEnabled && eco.activeTarget != null) {
+                            NexusSecondaryButton(
+                                text = "Open Accessibility Settings",
+                                icon = Icons.Outlined.AccessibilityNew,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                             )
                         }
                     }
@@ -254,8 +296,16 @@ fun MobileRemoteControlScreen(
                                 if (btState == HidConnectionState.CONNECTED) {
                                     textInput = ""
                                     scope.launch { hidController.typeText(toSend) }
+                                } else if (eco.activeTarget != null) {
+                                    coordinator.sendPeerKeyboardInput(toSend) { ok, err ->
+                                        if (ok) {
+                                            textInput = ""
+                                        } else {
+                                            Toast.makeText(context, err ?: "No focused input field", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
                                 } else {
-                                    Toast.makeText(context, "Connect Bluetooth HID to send keystrokes", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Connect Bluetooth HID or an Android Peer", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         )
@@ -590,11 +640,19 @@ fun MobileScreenShareScreen(
     val eco by coordinator.uiState.collectAsState()
     var isPaused by remember { mutableStateOf(false) }
 
+    LaunchedEffect(eco.activeTarget, isPaused) {
+        while (eco.activeTarget != null && !isPaused) {
+            coordinator.pullPeerScreenFrame()
+            delay(500L)
+        }
+    }
+
     val projectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { res ->
         if (res.resultCode == Activity.RESULT_OK && res.data != null) {
             isPaused = false
+            NexusScreenCaptureService.start(context, res.resultCode, res.data!!)
             coordinator.updateScreenShareConsent(granted = true, active = true)
         } else {
             coordinator.updateScreenShareConsent(granted = false, active = false)
@@ -623,8 +681,26 @@ fun MobileScreenShareScreen(
                 .padding(16.dp),
             contentAlignment = Alignment.Center
         ) {
-            // Mockup-style Phone Frame showing real consent/sharing status
-            Column(
+            // Live Remote Frame OR Consent Phone Frame
+            val decodedBmp = remember(eco.remoteScreenFrameBase64) {
+                eco.remoteScreenFrameBase64?.let { b64 ->
+                    runCatching {
+                        val bytes = Base64.decode(b64, Base64.DEFAULT)
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    }.getOrNull()
+                }
+            }
+            if (decodedBmp != null) {
+                Image(
+                    bitmap = decodedBmp,
+                    contentDescription = "Remote Screen Preview",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(16.dp))
+                )
+            } else {
+                Column(
                 modifier = Modifier
                     .width(200.dp)
                     .fillMaxHeight(0.86f)
@@ -674,6 +750,7 @@ fun MobileScreenShareScreen(
                     )
                 }
             }
+            }
         }
 
         Spacer(Modifier.height(14.dp))
@@ -709,6 +786,7 @@ fun MobileScreenShareScreen(
                 modifier = Modifier.weight(1f)
             ) {
                 isPaused = false
+                NexusScreenCaptureService.stop(context)
                 coordinator.updateScreenShareConsent(granted = false, active = false)
             }
         }

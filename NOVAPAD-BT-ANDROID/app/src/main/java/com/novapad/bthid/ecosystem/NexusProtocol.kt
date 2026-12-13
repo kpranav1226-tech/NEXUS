@@ -16,19 +16,40 @@ object NexusProtocol {
 
     object MessageType {
         const val PING = "ping"
+        const val PAIR_REQUEST = "PAIR_REQUEST"
+        const val PAIR_APPROVAL = "PAIR_APPROVAL"
+        const val AUTHENTICATION_RESULT = "AUTHENTICATION_RESULT"
         const val PAIR_QR_REQUEST = "pair.qr_request"
         const val PAIR_CODE_REQUEST = "pair.code_request"
         const val PAIR_CODE_COMPLETE = "pair.code_complete"
         const val CAPABILITY_MANIFEST = "capability.manifest"
+        const val DEVICE_INFO_REQUEST = "DEVICE_INFO_REQUEST"
+        const val DEVICE_INFO_RESPONSE = "DEVICE_INFO_RESPONSE"
         const val DEVICE_INFO = "device.info"
         const val TELEMETRY_SNAPSHOT = "telemetry.snapshot"
+        const val FILE_TRANSFER_REQUEST = "FILE_TRANSFER_REQUEST"
+        const val FILE_TRANSFER_PROGRESS = "FILE_TRANSFER_PROGRESS"
+        const val FILE_TRANSFER_COMPLETE = "FILE_TRANSFER_COMPLETE"
         const val TRANSFER_OFFER = "transfer.offer"
         const val TRANSFER_CHUNK = "transfer.chunk"
         const val TRANSFER_COMPLETE = "transfer.complete"
+        const val CLIPBOARD_SYNC = "CLIPBOARD_SYNC"
         const val CLIPBOARD_PUSH = "clipboard.push"
+        const val POINTER_MOVE = "POINTER_MOVE"
+        const val POINTER_CLICK = "POINTER_CLICK"
+        const val KEYBOARD_INPUT = "KEYBOARD_INPUT"
+        const val NAVIGATION_ACTION = "NAVIGATION_ACTION"
+        const val GAMEPAD_INPUT = "GAMEPAD_INPUT"
+        const val SCREEN_SHARE_START = "SCREEN_SHARE_START"
+        const val SCREEN_SHARE_STOP = "SCREEN_SHARE_STOP"
+        const val SCREEN_FRAME_PULL = "SCREEN_FRAME_PULL"
+        const val MEDIA_COMMAND = "MEDIA_COMMAND"
         const val MEDIA_ACTION = "media.action"
-        const val REMOTE_ACTION = "remote.action"
-        const val SESSION_DISCONNECT = "session.disconnect"
+        const val APP_LIST_REQUEST = "APP_LIST_REQUEST"
+        const val APP_LAUNCH_REQUEST = "APP_LAUNCH_REQUEST"
+        const val COMMAND_ACK = "COMMAND_ACK"
+        const val COMMAND_ERROR = "COMMAND_ERROR"
+        const val SESSION_DISCONNECT = "SESSION_DISCONNECT"
         const val SESSION_REVOKE = "session.revoke"
         const val ACK = "ack"
         const val ERROR = "error"
@@ -38,6 +59,8 @@ object NexusProtocol {
         val protocolVersion: String = PROTOCOL_VERSION,
         val messageId: String = UUID.randomUUID().toString(),
         val sessionId: String = "",
+        val senderDeviceId: String = "",
+        val targetDeviceId: String = "",
         val type: String,
         val timestamp: String = Instant.now().toString(),
         val sequenceNumber: Long = 0L,
@@ -47,6 +70,8 @@ object NexusProtocol {
             put("protocolVersion", protocolVersion)
             put("messageId", messageId)
             put("sessionId", sessionId)
+            put("senderDeviceId", senderDeviceId)
+            put("targetDeviceId", targetDeviceId)
             put("type", type)
             put("timestamp", timestamp)
             put("sequenceNumber", sequenceNumber)
@@ -67,6 +92,8 @@ object NexusProtocol {
                     protocolVersion = root.optString("protocolVersion", PROTOCOL_VERSION),
                     messageId = root.optString("messageId").ifBlank { UUID.randomUUID().toString() },
                     sessionId = root.optString("sessionId", ""),
+                    senderDeviceId = root.optString("senderDeviceId", ""),
+                    targetDeviceId = root.optString("targetDeviceId", ""),
                     type = type,
                     timestamp = root.optString("timestamp").ifBlank { Instant.now().toString() },
                     sequenceNumber = root.optLong("sequenceNumber", 0L),

@@ -90,7 +90,8 @@ enum class NexusRoute {
     MOBILE_REMOTE_CONTROL,
     MOBILE_GAMEPAD,
     MOBILE_SCREEN_SHARE,
-    MOBILE_FILE_TRANSFER
+    MOBILE_FILE_TRANSFER,
+    MOBILE_APPS_PERMISSIONS
 }
 
 @Composable
@@ -364,7 +365,8 @@ fun NexusRoot(
                 NexusRoute.MOBILE_REMOTE_CONTROL,
                 NexusRoute.MOBILE_GAMEPAD,
                 NexusRoute.MOBILE_SCREEN_SHARE,
-                NexusRoute.MOBILE_FILE_TRANSFER
+                NexusRoute.MOBILE_FILE_TRANSFER,
+                NexusRoute.MOBILE_APPS_PERMISSIONS
             ),
             onSelectPanel = ::openPanel,
             onHome = { selectHubTab(NexusRoute.HOME) },
@@ -785,7 +787,7 @@ private fun NexusScreenContent(
             onOpenClipboard = { onNavigate(NexusRoute.TRANSFER_HUB) },
             onOpenMediaControl = { onNavigate(NexusRoute.MEDIA_NOTIFICATIONS) },
             onOpenDeviceInfo = { onNavigate(NexusRoute.MEDIA_NOTIFICATIONS) },
-            onOpenTools = { onNavigate(NexusRoute.ECOSYSTEM_DEVICES) },
+            onOpenTools = { onNavigate(NexusRoute.MOBILE_APPS_PERMISSIONS) },
             onOpenSettings = { onNavigate(NexusRoute.SETTINGS) }
         )
         NexusRoute.MOBILE_REMOTE_CONTROL -> com.novapad.bthid.ecosystem.mobile.MobileRemoteControlScreen(
@@ -803,6 +805,10 @@ private fun NexusScreenContent(
             onBack = onNavigateBack
         )
         NexusRoute.MOBILE_FILE_TRANSFER -> com.novapad.bthid.ecosystem.mobile.MobileFileTransferScreen(
+            coordinator = ecosystemCoordinator,
+            onBack = onNavigateBack
+        )
+        NexusRoute.MOBILE_APPS_PERMISSIONS -> com.novapad.bthid.ecosystem.mobile.MobileAppLauncherAndPermissionsScreen(
             coordinator = ecosystemCoordinator,
             onBack = onNavigateBack
         )

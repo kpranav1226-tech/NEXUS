@@ -120,4 +120,32 @@ class NexusEcosystemTest {
         assertTrue(okPc)
         assertFalse(okMobile)
     }
+
+    @Test
+    fun protocolMessageTypes_coverAllElevenCapabilities() {
+        val requiredTypes = listOf(
+            NexusProtocol.MessageType.PAIR_REQUEST,
+            NexusProtocol.MessageType.PAIR_APPROVAL,
+            NexusProtocol.MessageType.AUTHENTICATION_RESULT,
+            NexusProtocol.MessageType.DEVICE_INFO_REQUEST,
+            NexusProtocol.MessageType.DEVICE_INFO_RESPONSE,
+            NexusProtocol.MessageType.FILE_TRANSFER_REQUEST,
+            NexusProtocol.MessageType.FILE_TRANSFER_PROGRESS,
+            NexusProtocol.MessageType.FILE_TRANSFER_COMPLETE,
+            NexusProtocol.MessageType.CLIPBOARD_SYNC,
+            NexusProtocol.MessageType.POINTER_MOVE,
+            NexusProtocol.MessageType.POINTER_CLICK,
+            NexusProtocol.MessageType.KEYBOARD_INPUT,
+            NexusProtocol.MessageType.NAVIGATION_ACTION,
+            NexusProtocol.MessageType.GAMEPAD_INPUT,
+            NexusProtocol.MessageType.SCREEN_SHARE_START,
+            NexusProtocol.MessageType.SCREEN_SHARE_STOP,
+            NexusProtocol.MessageType.MEDIA_COMMAND,
+            NexusProtocol.MessageType.APP_LAUNCH_REQUEST,
+            NexusProtocol.MessageType.COMMAND_ACK,
+            NexusProtocol.MessageType.COMMAND_ERROR,
+            NexusProtocol.MessageType.SESSION_DISCONNECT
+        )
+        assertEquals(21, requiredTypes.distinct().size)
+    }
 }

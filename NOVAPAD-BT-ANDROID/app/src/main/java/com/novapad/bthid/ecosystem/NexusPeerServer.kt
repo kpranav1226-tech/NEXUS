@@ -1,10 +1,10 @@
 package com.novapad.bthid.ecosystem
 
 import android.content.Context
-import android.media.AudioManager
 import android.os.Build
-import android.os.SystemClock
-import android.view.KeyEvent
+import com.novapad.bthid.ecosystem.mobile.MediaAndAppLauncherEngine
+import com.novapad.bthid.ecosystem.mobile.NexusAccessibilityService
+import com.novapad.bthid.ecosystem.mobile.NexusScreenCaptureService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -291,33 +291,139 @@ class NexusPeerServer(
                 JSONObject().put("ok", true).put("manifest", manifest.toJson()).toString()
             }
 
-            NexusProtocol.MessageType.DEVICE_INFO -> {
+            NexusProtocol.MessageType.DEVICE_INFO,
+            NexusProtocol.MessageType.DEVICE_INFO_REQUEST -> {
                 val info = intelligence.captureLocalTelemetry(
                     deviceId = security.localDeviceId,
                     displayName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
                 )
-                JSONObject().put("ok", true).put("androidTelemetry", info.toJson()).toString()
+                val media = MediaAndAppLauncherEngine.captureMediaSnapshot(context)
+                JSONObject()
+                    .put("ok", true)
+                    .put("type", NexusProtocol.MessageType.DEVICE_INFO_RESPONSE)
+                    .put("androidTelemetry", info.toJson())
+                    .put("mediaSnapshot", media.toJson())
+                    .put("accessibilityEnabled", NexusAccessibilityService.isEnabled(context))
+                    .toString()
             }
 
-            NexusProtocol.MessageType.TRANSFER_OFFER ->
+            NexusProtocol.MessageType.TRANSFER_OFFER,
+            NexusProtocol.MessageType.FILE_TRANSFER_REQUEST ->
                 transferEngine.handleIncomingOffer(peerId, security.localDeviceId, payload).toString()
 
             NexusProtocol.MessageType.TRANSFER_CHUNK ->
                 transferEngine.handleIncomingChunk(payload).toString()
 
-            NexusProtocol.MessageType.TRANSFER_COMPLETE ->
+            NexusProtocol.MessageType.TRANSFER_COMPLETE,
+            NexusProtocol.MessageType.FILE_TRANSFER_COMPLETE ->
                 transferEngine.handleIncomingComplete(payload).toString()
 
-            NexusProtocol.MessageType.CLIPBOARD_PUSH -> {
+            NexusProtocol.MessageType.CLIPBOARD_PUSH,
+            NexusProtocol.MessageType.CLIPBOARD_SYNC -> {
                 val text = payload.optString("text", "")
                 val applied = clipboardManager.applyReceivedClipboard(text, peerName)
-                JSONObject().put("ok", applied).toString()
+                JSONObject().put("ok", applied).put("type", NexusProtocol.MessageType.COMMAND_ACK).toString()
             }
 
-            NexusProtocol.MessageType.MEDIA_ACTION -> {
+            NexusProtocol.MessageType.POINTER_MOVE -> {
+                val acc = NexusAccessibilityService.instance
+                    ?: return errorResponse(env.sessionId, "ACCESSIBILITY_NOT_ENABLED")
+                val dx = payload.optDouble("dxNorm", 0.0).toFloat()
+                val dy = payload.optDouble("dyNorm", 0.0).toFloat()
+                val ok = acc.performSwipeDelta(dx, dy)
+                JSONObject().put("ok", ok).put("type", NexusProtocol.MessageType.COMMAND_ACK).toString()
+            }
+
+            NexusProtocol.MessageType.POINTER_CLICK -> {
+                val acc = NexusAccessibilityService.instance
+                    ?: return errorResponse(env.sessionId, "ACCESSIBILITY_NOT_ENABLED")
+                val nx = payload.optDouble("nx", 0.5).toFloat()
+                val ny = payload.optDouble("ny", 0.5).toFloat()
+                val ok = acc.performTapNormalized(nx, ny)
+                JSONObject().put("ok", ok).put("type", NexusProtocol.MessageType.COMMAND_ACK).toString()
+            }
+
+            NexusProtocol.MessageType.KEYBOARD_INPUT -> {
+                val acc = NexusAccessibilityService.instance
+                    ?: return errorResponse(env.sessionId, "ACCESSIBILITY_NOT_ENABLED")
+                val key = payload.optString("specialKey", "")
+                val text = payload.optString("text", "")
+                val ok = if (key == "BACKSPACE") {
+                    acc.backspaceFocusedNode()
+                } else {
+                    acc.inputTextToFocusedNode(text)
+                }
+                if (ok) {
+                    JSONObject().put("ok", true).put("type", NexusProtocol.MessageType.COMMAND_ACK).toString()
+                } else {
+                    errorResponse(env.sessionId, "NO_FOCUSED_INPUT")
+                }
+            }
+
+            NexusProtocol.MessageType.NAVIGATION_ACTION -> {
+                val acc = NexusAccessibilityService.instance
+                    ?: return errorResponse(env.sessionId, "ACCESSIBILITY_NOT_ENABLED")
                 val action = payload.optString("action", "")
-                val handled = dispatchMediaAction(action)
-                JSONObject().put("ok", handled).put("action", action).toString()
+                val ok = acc.performNavAction(action)
+                if (ok) {
+                    JSONObject().put("ok", true).put("type", NexusProtocol.MessageType.COMMAND_ACK).toString()
+                } else {
+                    errorResponse(env.sessionId, "NAVIGATION_UNSUPPORTED:$action")
+                }
+            }
+
+            NexusProtocol.MessageType.GAMEPAD_INPUT -> {
+                _state.value = _state.value.copy(lastEvent = "Gamepad input from $peerName")
+                JSONObject().put("ok", true).put("type", NexusProtocol.MessageType.COMMAND_ACK).toString()
+            }
+
+            NexusProtocol.MessageType.SCREEN_FRAME_PULL -> {
+                val sharing = NexusScreenCaptureService.isSharing.value
+                val paused = NexusScreenCaptureService.isPaused.value
+                val frame = if (sharing && !paused) NexusScreenCaptureService.latestFrameBase64.value else null
+                JSONObject()
+                    .put("ok", true)
+                    .put("isSharing", sharing)
+                    .put("isPaused", paused)
+                    .put("frameBase64", frame ?: "")
+                    .toString()
+            }
+
+            NexusProtocol.MessageType.SCREEN_SHARE_STOP -> {
+                NexusScreenCaptureService.stop(context)
+                JSONObject().put("ok", true).put("type", NexusProtocol.MessageType.COMMAND_ACK).toString()
+            }
+
+            NexusProtocol.MessageType.MEDIA_ACTION,
+            NexusProtocol.MessageType.MEDIA_COMMAND -> {
+                val action = payload.optString("action", "")
+                val handled = if (action.isNotBlank() && action != "STATUS") {
+                    MediaAndAppLauncherEngine.executeMediaCommand(context, action)
+                } else true
+                val snap = MediaAndAppLauncherEngine.captureMediaSnapshot(context)
+                JSONObject()
+                    .put("ok", handled)
+                    .put("action", action)
+                    .put("mediaSnapshot", snap.toJson())
+                    .toString()
+            }
+
+            NexusProtocol.MessageType.APP_LIST_REQUEST -> {
+                val apps = MediaAndAppLauncherEngine.listLaunchableApps(context)
+                JSONObject()
+                    .put("ok", true)
+                    .put("apps", MediaAndAppLauncherEngine.appsToJson(apps))
+                    .toString()
+            }
+
+            NexusProtocol.MessageType.APP_LAUNCH_REQUEST -> {
+                val pkg = payload.optString("packageName", "")
+                val (ok, msg) = MediaAndAppLauncherEngine.launchApp(context, pkg)
+                if (ok) {
+                    JSONObject().put("ok", true).put("message", msg).toString()
+                } else {
+                    errorResponse(env.sessionId, msg)
+                }
             }
 
             NexusProtocol.MessageType.SESSION_DISCONNECT -> {
@@ -327,29 +433,6 @@ class NexusPeerServer(
 
             else -> errorResponse(env.sessionId, "UNKNOWN_TYPE:${env.type}")
         }
-    }
-
-    private fun dispatchMediaAction(action: String): Boolean {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
-        val keyCode = when (action.uppercase()) {
-            "PLAY_PAUSE" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-            "NEXT" -> KeyEvent.KEYCODE_MEDIA_NEXT
-            "PREVIOUS" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-            "STOP" -> KeyEvent.KEYCODE_MEDIA_STOP
-            "VOLUME_UP" -> {
-                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
-                return true
-            }
-            "VOLUME_DOWN" -> {
-                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
-                return true
-            }
-            else -> return false
-        }
-        val now = SystemClock.uptimeMillis()
-        am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
-        am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
-        return true
     }
 
     private fun errorResponse(sessionId: String, code: String): String =

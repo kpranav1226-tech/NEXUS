@@ -6,6 +6,9 @@ import android.os.Build
 import com.novapad.bthid.bluetooth.BluetoothHidController
 import com.novapad.bthid.core.connections.TransportType
 import com.novapad.bthid.core.connections.UniversalConnectionManager
+import com.novapad.bthid.ecosystem.mobile.LaunchableAppInfo
+import com.novapad.bthid.ecosystem.mobile.MediaAndAppLauncherEngine
+import com.novapad.bthid.ecosystem.mobile.MediaPlaybackSnapshot
 import com.novapad.bthid.features.pcmonitor.MonitorConnectionState
 import com.novapad.bthid.features.pcmonitor.PairedPcProfile
 import com.novapad.bthid.features.pcmonitor.PcMonitorClient
@@ -56,6 +59,11 @@ data class EcosystemUiState(
     val discoveredPeers: List<DiscoveredPeer> = emptyList(),
     val isScanningPeers: Boolean = false,
     val peerTelemetry: AndroidDeviceTelemetry? = null,
+    val peerMediaSnapshot: MediaPlaybackSnapshot? = null,
+    val peerAccessibilityEnabled: Boolean = false,
+    val peerApps: List<LaunchableAppInfo> = emptyList(),
+    val remoteScreenFrameBase64: String? = null,
+    val remoteScreenSharing: Boolean = false,
     val screenShareConsentGranted: Boolean = false,
     val screenShareActive: Boolean = false,
     val screenShareStatus: String = "Stopped (requires explicit consent)",
@@ -468,9 +476,12 @@ class NexusEcosystemCoordinator(
                     )
                 }
                 val telObj = resp?.optJSONObject("androidTelemetry")
-                if (telObj != null) {
+                val mediaObj = resp?.optJSONObject("mediaSnapshot")
+                if (telObj != null || mediaObj != null) {
                     _uiState.value = _uiState.value.copy(
-                        peerTelemetry = AndroidDeviceTelemetry.fromJson(telObj)
+                        peerTelemetry = telObj?.let { AndroidDeviceTelemetry.fromJson(it) } ?: _uiState.value.peerTelemetry,
+                        peerMediaSnapshot = mediaObj?.let { MediaPlaybackSnapshot.fromJson(it) } ?: _uiState.value.peerMediaSnapshot,
+                        peerAccessibilityEnabled = resp.optBoolean("accessibilityEnabled", _uiState.value.peerAccessibilityEnabled)
                     )
                 }
                 delay(3000L)
@@ -531,21 +542,166 @@ class NexusEcosystemCoordinator(
     fun sendMediaActionToPeer(action: String) {
         val target = _uiState.value.activeTarget ?: return
         if (target.deviceType != NexusDeviceType.ANDROID_PHONE || target.host.isBlank()) return
-        scope.launch(Dispatchers.IO) {
-            sendPeerEnvelope(
-                target.host,
-                target.port,
-                NexusProtocol.Envelope(
-                    type = NexusProtocol.MessageType.MEDIA_ACTION,
-                    payload = JSONObject().apply {
-                        put("deviceId", security.localDeviceId)
-                        put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
-                        put("token", target.authToken)
-                        put("action", action)
-                    }
+        scope.launch {
+            val resp = withContext(Dispatchers.IO) {
+                sendAuthenticatedPeerCommand(
+                    target = target,
+                    type = NexusProtocol.MessageType.MEDIA_COMMAND,
+                    extra = JSONObject().put("action", action)
                 )
+            }
+            resp?.optJSONObject("mediaSnapshot")?.let { snap ->
+                _uiState.value = _uiState.value.copy(peerMediaSnapshot = MediaPlaybackSnapshot.fromJson(snap))
+            }
+        }
+    }
+
+    fun sendPeerNavAction(action: String, onError: (String) -> Unit = {}) {
+        val target = _uiState.value.activeTarget ?: return
+        if (target.deviceType != NexusDeviceType.ANDROID_PHONE || target.host.isBlank()) return
+        scope.launch {
+            val resp = withContext(Dispatchers.IO) {
+                sendAuthenticatedPeerCommand(
+                    target = target,
+                    type = NexusProtocol.MessageType.NAVIGATION_ACTION,
+                    extra = JSONObject().put("action", action)
+                )
+            }
+            if (resp?.optBoolean("ok", false) != true) {
+                val err = resp?.optString("error") ?: "Peer unreachable"
+                _uiState.value = _uiState.value.copy(statusMessage = "Nav error: $err")
+                onError(err)
+            }
+        }
+    }
+
+    fun sendPeerPointerMove(dxNorm: Float, dyNorm: Float) {
+        val target = _uiState.value.activeTarget ?: return
+        if (target.deviceType != NexusDeviceType.ANDROID_PHONE || target.host.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            sendAuthenticatedPeerCommand(
+                target = target,
+                type = NexusProtocol.MessageType.POINTER_MOVE,
+                extra = JSONObject().put("dxNorm", dxNorm.toDouble()).put("dyNorm", dyNorm.toDouble())
             )
         }
+    }
+
+    fun sendPeerPointerClick(nx: Float = 0.5f, ny: Float = 0.5f) {
+        val target = _uiState.value.activeTarget ?: return
+        if (target.deviceType != NexusDeviceType.ANDROID_PHONE || target.host.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            sendAuthenticatedPeerCommand(
+                target = target,
+                type = NexusProtocol.MessageType.POINTER_CLICK,
+                extra = JSONObject().put("nx", nx.toDouble()).put("ny", ny.toDouble())
+            )
+        }
+    }
+
+    fun sendPeerKeyboardInput(text: String, specialKey: String = "", onResult: (Boolean, String?) -> Unit = { _, _ -> }) {
+        val target = _uiState.value.activeTarget ?: return
+        if (target.deviceType != NexusDeviceType.ANDROID_PHONE || target.host.isBlank()) return
+        scope.launch {
+            val resp = withContext(Dispatchers.IO) {
+                sendAuthenticatedPeerCommand(
+                    target = target,
+                    type = NexusProtocol.MessageType.KEYBOARD_INPUT,
+                    extra = JSONObject().put("text", text).put("specialKey", specialKey)
+                )
+            }
+            val ok = resp?.optBoolean("ok", false) == true
+            val err = if (ok) null else resp?.optString("error") ?: "Peer unreachable"
+            onResult(ok, err)
+        }
+    }
+
+    fun sendPeerGamepadInput(buttonsMask: Int, lx: Float, ly: Float, rx: Float, ry: Float) {
+        val target = _uiState.value.activeTarget ?: return
+        if (target.deviceType != NexusDeviceType.ANDROID_PHONE || target.host.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            sendAuthenticatedPeerCommand(
+                target = target,
+                type = NexusProtocol.MessageType.GAMEPAD_INPUT,
+                extra = JSONObject()
+                    .put("buttons", buttonsMask)
+                    .put("lx", lx.toDouble())
+                    .put("ly", ly.toDouble())
+                    .put("rx", rx.toDouble())
+                    .put("ry", ry.toDouble())
+            )
+        }
+    }
+
+    fun fetchPeerApps() {
+        val target = _uiState.value.activeTarget ?: return
+        if (target.deviceType != NexusDeviceType.ANDROID_PHONE || target.host.isBlank()) return
+        scope.launch {
+            val resp = withContext(Dispatchers.IO) {
+                sendAuthenticatedPeerCommand(target, NexusProtocol.MessageType.APP_LIST_REQUEST)
+            }
+            val arr = resp?.optJSONArray("apps")
+            if (arr != null) {
+                _uiState.value = _uiState.value.copy(peerApps = MediaAndAppLauncherEngine.appsFromJson(arr))
+            }
+        }
+    }
+
+    fun launchPeerApp(packageName: String) {
+        val target = _uiState.value.activeTarget ?: return
+        if (target.deviceType != NexusDeviceType.ANDROID_PHONE || target.host.isBlank()) return
+        scope.launch {
+            val resp = withContext(Dispatchers.IO) {
+                sendAuthenticatedPeerCommand(
+                    target = target,
+                    type = NexusProtocol.MessageType.APP_LAUNCH_REQUEST,
+                    extra = JSONObject().put("packageName", packageName)
+                )
+            }
+            val msg = if (resp?.optBoolean("ok", false) == true) {
+                resp.optString("message", "Launched $packageName")
+            } else {
+                "Launch failed: ${resp?.optString("error") ?: "Denied"}"
+            }
+            _uiState.value = _uiState.value.copy(statusMessage = msg)
+        }
+    }
+
+    fun pullPeerScreenFrame() {
+        val target = _uiState.value.activeTarget ?: return
+        if (target.deviceType != NexusDeviceType.ANDROID_PHONE || target.host.isBlank()) return
+        scope.launch {
+            val resp = withContext(Dispatchers.IO) {
+                sendAuthenticatedPeerCommand(target, NexusProtocol.MessageType.SCREEN_FRAME_PULL)
+            }
+            if (resp?.optBoolean("ok", false) == true) {
+                val frame = resp.optString("frameBase64", "").ifBlank { null }
+                _uiState.value = _uiState.value.copy(
+                    remoteScreenSharing = resp.optBoolean("isSharing", false),
+                    remoteScreenFrameBase64 = frame ?: _uiState.value.remoteScreenFrameBase64
+                )
+            }
+        }
+    }
+
+    private fun sendAuthenticatedPeerCommand(
+        target: NexusDeviceRecord,
+        type: String,
+        extra: JSONObject = JSONObject()
+    ): JSONObject? {
+        extra.put("deviceId", security.localDeviceId)
+        extra.put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+        extra.put("token", target.authToken)
+        return sendPeerEnvelope(
+            target.host,
+            target.port,
+            NexusProtocol.Envelope(
+                senderDeviceId = security.localDeviceId,
+                targetDeviceId = target.deviceId,
+                type = type,
+                payload = extra
+            )
+        )
     }
 
     fun updateScreenShareConsent(granted: Boolean, active: Boolean) {
