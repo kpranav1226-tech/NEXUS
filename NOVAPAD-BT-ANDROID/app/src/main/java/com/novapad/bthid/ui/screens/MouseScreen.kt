@@ -216,7 +216,7 @@ fun MouseScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ActionPill(
-                    label = if (dragModeActive) "Dragging" else "Drag",
+                    label = if (dragModeActive) "Dragging" else "Drag Lock",
                     icon = Icons.Outlined.PanToolAlt,
                     active = dragModeActive,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -230,18 +230,11 @@ fun MouseScreen(
                     onClick = { hidController.tapMouseButton(2) }
                 )
                 ActionPill(
-                    label = "Double",
+                    label = "Double Click",
                     icon = Icons.Outlined.AdsClick,
                     active = false,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     onClick = { hidController.doubleTapMouseButton(primaryBtnIndex) }
-                )
-                ActionPill(
-                    label = "More",
-                    icon = Icons.Outlined.Tune,
-                    active = false,
-                    modifier = Modifier.weight(0.85f).fillMaxHeight(),
-                    onClick = onOpenMouseSettings
                 )
             }
         }

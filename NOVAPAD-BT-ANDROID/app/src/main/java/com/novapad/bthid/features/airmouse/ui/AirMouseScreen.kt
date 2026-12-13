@@ -866,10 +866,10 @@ private fun MainActionRow(
     onStop: () -> Unit
 ) {
     val isRunning = runState == AirMouseRunState.RUNNING
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedButton(
@@ -878,13 +878,13 @@ private fun MainActionRow(
                 border = BorderStroke(1.dp, if (companionConnected) NexusPrimary else NexusBorder),
                 shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                modifier = Modifier.width(106.dp).height(46.dp)
+                modifier = Modifier.weight(1f).height(48.dp)
             ) {
                 Text(
                     text = "Cursor\nRecenter",
                     color = if (isLocked) NexusTextSecondary else if (companionConnected) NexusPrimary else NexusTextPrimary,
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
                     textAlign = TextAlign.Center,
                     fontWeight = FontWeight.Bold
                 )
@@ -920,7 +920,7 @@ private fun MainActionRow(
                 onClick = onStop,
                 border = BorderStroke(1.dp, if (isRunning) NexusError else NexusBorder),
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.width(106.dp).height(46.dp)
+                modifier = Modifier.weight(1f).height(48.dp)
             ) {
                 Text("Stop", color = if (isRunning) NexusError else NexusTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
@@ -929,7 +929,7 @@ private fun MainActionRow(
         // Separate Phone Neutral Recalibration + Companion Status Row
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedButton(
@@ -937,18 +937,26 @@ private fun MainActionRow(
                 enabled = !isLocked,
                 border = BorderStroke(1.dp, NexusBorder),
                 shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.height(32.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.weight(1f).height(34.dp)
             ) {
-                Text("Recalibrate Phone Position", color = if (isLocked) NexusTextSecondary else NexusTextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text("Recalibrate Phone Position", color = if (isLocked) NexusTextSecondary else NexusTextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
 
-            Text(
-                text = if (companionConnected) "Companion: Connected" else "Companion: Unavailable",
-                color = if (companionConnected) NexusPrimary else NexusTextSecondary,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(NexusSurface)
+                    .border(1.dp, NexusBorder, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = if (companionConnected) "Companion: On" else "Companion: Off",
+                    color = if (companionConnected) NexusPrimary else NexusTextSecondary,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }
