@@ -148,4 +148,15 @@ class NexusEcosystemTest {
         )
         assertEquals(21, requiredTypes.distinct().size)
     }
+
+    @Test
+    fun targetCapability_mapsProtocolCommandsAccurately() {
+        assertEquals(TargetCapability.REMOTE_MOUSE, TargetCapability.forProtocolType(NexusProtocol.MessageType.POINTER_MOVE))
+        assertEquals(TargetCapability.REMOTE_KEYBOARD, TargetCapability.forProtocolType(NexusProtocol.MessageType.KEYBOARD_INPUT))
+        assertEquals(TargetCapability.FILE_TRANSFER, TargetCapability.forProtocolType(NexusProtocol.MessageType.TRANSFER_OFFER))
+        assertEquals(TargetCapability.SCREEN_SHARING, TargetCapability.forProtocolType(NexusProtocol.MessageType.SCREEN_FRAME_PULL))
+        assertEquals(TargetCapability.REMOTE_APP_LAUNCHER, TargetCapability.forProtocolType(NexusProtocol.MessageType.APP_LAUNCH_REQUEST))
+        assertEquals(3, TargetCapability.defaultConservativeSet().size)
+        assertEquals(3, TransportModePreference.entries.size)
+    }
 }

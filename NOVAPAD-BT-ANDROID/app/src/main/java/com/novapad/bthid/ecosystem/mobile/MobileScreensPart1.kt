@@ -191,28 +191,10 @@ fun MobileDeviceDiscoveryScreen(
     }
 
     peerHost.pendingApproval?.let { req ->
-        AlertDialog(
-            onDismissRequest = { coordinator.peerServer.resolveApproval(req.requestId, false) },
-            containerColor = MobileColors.Card,
-            title = { Text("Approve Incoming Connection?", color = MobileColors.TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "${req.peerName} (${req.peerModel}) at ${req.remoteIp} wants to connect (Code ${req.pairingCode}).",
-                    color = MobileColors.TextSecondary,
-                    fontSize = 13.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = { coordinator.peerServer.resolveApproval(req.requestId, true) },
-                    colors = ButtonDefaults.buttonColors(containerColor = MobileColors.Cyan, contentColor = Color.Black)
-                ) { Text("Approve", fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { coordinator.peerServer.resolveApproval(req.requestId, false) }) {
-                    Text("Reject", color = MobileColors.Error)
-                }
-            }
+        TargetPermissionApprovalDialog(
+            request = req,
+            onApprove = { selected -> coordinator.peerServer.resolveApproval(req.requestId, true, selected) },
+            onReject = { coordinator.peerServer.resolveApproval(req.requestId, false) }
         )
     }
 

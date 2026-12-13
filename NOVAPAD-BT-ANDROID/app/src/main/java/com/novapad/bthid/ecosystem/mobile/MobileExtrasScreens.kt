@@ -25,7 +25,9 @@ import com.novapad.bthid.ecosystem.NexusEcosystemCoordinator
 @Composable
 fun MobileAppLauncherAndPermissionsScreen(
     coordinator: NexusEcosystemCoordinator,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenTargetDashboard: () -> Unit = {},
+    onOpenTransportManager: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val eco by coordinator.uiState.collectAsState()
@@ -52,6 +54,11 @@ fun MobileAppLauncherAndPermissionsScreen(
     ) {
         NexusTopBar(title = "Apps & Permissions", onBack = onBack)
         Spacer(Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NexusSecondaryButton(text = "Target Control", modifier = Modifier.weight(1f), onClick = onOpenTargetDashboard)
+            NexusSecondaryButton(text = "Transports", modifier = Modifier.weight(1f), onClick = onOpenTransportManager)
+        }
+        Spacer(Modifier.height(8.dp))
 
         NexusSegmentedControl(
             options = listOf("App Launcher", "Permissions"),

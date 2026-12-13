@@ -100,6 +100,8 @@ class NexusEcosystemCoordinator(
         transferEngine = transferEngine,
         clipboardManager = clipboardManager
     )
+    val dualTransport: DualTransportEngine
+        get() = peerServer.dualTransport
 
     private val _uiState = MutableStateFlow(
         EcosystemUiState(localDeviceId = security.localDeviceId)
@@ -684,6 +686,21 @@ class NexusEcosystemCoordinator(
         }
     }
 
+    fun migrateTransport(pref: TransportModePreference) {
+        hidController.emergencyReleaseAll()
+        dualTransport.refreshCapabilities()
+        dualTransport.setTransportPreference(pref)
+        val m = dualTransport.metrics.value
+        security.recordAudit(
+            actorDeviceId = security.localDeviceId,
+            targetDeviceId = _uiState.value.activeTarget?.deviceId ?: "TRANSPORT",
+            action = "TRANSPORT_MIGRATED",
+            result = m.activeTransport.label,
+            detail = m.statusDetail
+        )
+        _uiState.value = _uiState.value.copy(statusMessage = m.statusDetail)
+    }
+
     private fun sendAuthenticatedPeerCommand(
         target: NexusDeviceRecord,
         type: String,
@@ -692,16 +709,40 @@ class NexusEcosystemCoordinator(
         extra.put("deviceId", security.localDeviceId)
         extra.put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
         extra.put("token", target.authToken)
-        return sendPeerEnvelope(
-            target.host,
-            target.port,
-            NexusProtocol.Envelope(
-                senderDeviceId = security.localDeviceId,
-                targetDeviceId = target.deviceId,
-                type = type,
-                payload = extra
-            )
+        val env = NexusProtocol.Envelope(
+            senderDeviceId = security.localDeviceId,
+            targetDeviceId = target.deviceId,
+            type = type,
+            payload = extra
         )
+        val metrics = dualTransport.metrics.value
+        val useBt = when (metrics.preference) {
+            TransportModePreference.BLUETOOTH -> true
+            TransportModePreference.WIFI -> false
+            TransportModePreference.AUTOMATIC -> !metrics.wifiAvailable && !target.bluetoothAddress.isNullOrBlank()
+        }
+        val (resp, err) = if (useBt) {
+            val btAddr = target.bluetoothAddress
+            if (btAddr.isNullOrBlank()) {
+                null to "No Bluetooth MAC paired for ${target.displayName}"
+            } else {
+                dualTransport.sendOverRfcomm(btAddr, env)
+            }
+        } else {
+            val start = System.currentTimeMillis()
+            sendPeerEnvelopeDetailed(target.host, target.port, env).also { (r, _) ->
+                if (r != null) {
+                    dualTransport.recordLatency((System.currentTimeMillis() - start).coerceAtLeast(1L), ActivePeerTransport.WIFI)
+                }
+            }
+        }
+        if (resp?.optBoolean("ok", true) == false && resp.optString("error").startsWith("PERMISSION_REVOKED")) {
+            _uiState.value = _uiState.value.copy(statusMessage = "Target revoked permission: ${resp.optString("error")}")
+            scope.launch { connectToAndroidPeer(target) }
+        } else if (err != null) {
+            _uiState.value = _uiState.value.copy(statusMessage = err)
+        }
+        return resp
     }
 
     fun updateScreenShareConsent(granted: Boolean, active: Boolean) {

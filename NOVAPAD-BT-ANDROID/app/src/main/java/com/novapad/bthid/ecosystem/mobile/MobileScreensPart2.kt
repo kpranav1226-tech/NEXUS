@@ -4,6 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.projection.MediaProjectionManager
 import android.provider.Settings
 import android.util.Base64
@@ -87,7 +91,7 @@ fun MobileRemoteControlScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             NexusSegmentedControl(
-                options = listOf("Touchpad", "Navigation", "Keyboard"),
+                options = listOf("Touchpad", "Navigation", "Keyboard", "Air Mouse"),
                 selectedIndex = selectedMode,
                 onSelect = { selectedMode = it }
             )
@@ -258,7 +262,7 @@ fun MobileRemoteControlScreen(
                     }
                 }
 
-                else -> {
+                2 -> {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -309,6 +313,80 @@ fun MobileRemoteControlScreen(
                                 }
                             }
                         )
+                    }
+                }
+
+                else -> {
+                    var airActive by remember { mutableStateOf(false) }
+                    var precisionMode by remember { mutableStateOf(false) }
+                    var airSensitivity by remember { mutableFloatStateOf(1.0f) }
+
+                    DisposableEffect(airActive, precisionMode, airSensitivity) {
+                        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                        val gyro = sm?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+                        var lastSentMs = 0L
+                        val listener = object : SensorEventListener {
+                            override fun onSensorChanged(event: SensorEvent) {
+                                val now = System.currentTimeMillis()
+                                if (now - lastSentMs < 35L) return
+                                val dx = -event.values[2]
+                                val dy = -event.values[0]
+                                if (kotlin.math.abs(dx) < 0.04f && kotlin.math.abs(dy) < 0.04f) return
+                                lastSentMs = now
+                                val mult = (if (precisionMode) 0.45f else 1.0f) * airSensitivity
+                                if (btState == HidConnectionState.CONNECTED) {
+                                    hidController.moveMouse((dx * 22f * mult).roundToInt(), (dy * 22f * mult).roundToInt())
+                                } else {
+                                    coordinator.sendPeerPointerMove((dx * mult).coerceIn(-1f, 1f), (dy * mult).coerceIn(-1f, 1f))
+                                }
+                            }
+                            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+                        }
+                        if (airActive && gyro != null) {
+                            sm.registerListener(listener, gyro, SensorManager.SENSOR_DELAY_GAME)
+                        }
+                        onDispose {
+                            sm?.unregisterListener(listener)
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MobileColors.Card)
+                            .border(1.dp, MobileColors.Border, RoundedCornerShape(18.dp))
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Air Mouse (Wi-Fi & Bluetooth)", color = MobileColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(
+                            if (airActive) "Gyroscope tracking active" else "Paused — tap Start Air Mouse",
+                            color = if (airActive) MobileColors.Connected else MobileColors.TextSecondary,
+                            fontSize = 12.sp
+                        )
+                        Text("Sensitivity: ${"%.1f".format(airSensitivity)}x", color = MobileColors.TextPrimary, fontSize = 12.sp)
+                        Slider(value = airSensitivity, onValueChange = { airSensitivity = it }, valueRange = 0.4f..2.5f)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text("Precision Mode", color = MobileColors.TextPrimary, fontSize = 13.sp)
+                            Switch(checked = precisionMode, onCheckedChange = { precisionMode = it })
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            NexusPrimaryButton(
+                                text = if (airActive) "Pause" else "Start Air Mouse",
+                                modifier = Modifier.weight(1f),
+                                onClick = { airActive = !airActive }
+                            )
+                            NexusSecondaryButton(
+                                text = "Emergency Stop",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    airActive = false
+                                    hidController.emergencyReleaseAll()
+                                }
+                            )
+                        }
                     }
                 }
             }

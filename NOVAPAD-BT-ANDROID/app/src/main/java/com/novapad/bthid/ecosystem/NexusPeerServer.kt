@@ -34,9 +34,13 @@ data class PendingPeerApproval(
     val peerDeviceId: String,
     val peerName: String,
     val peerModel: String,
+    val peerAndroidVersion: String = "Android",
+    val connectionMethod: String = "Wi-Fi",
+    val securityStatus: String = "6-Digit Code Verified",
     val pairingCode: String,
     val remoteIp: String,
-    val decision: CompletableDeferred<Boolean> = CompletableDeferred()
+    val decision: CompletableDeferred<Boolean> = CompletableDeferred(),
+    var selectedCapabilities: Set<TargetCapability> = TargetCapability.defaultConservativeSet()
 )
 
 data class PeerServerUiState(
@@ -59,7 +63,9 @@ class NexusPeerServer(
     private val security: NexusSecurityEngine,
     private val intelligence: DeviceIntelligenceEngine,
     private val transferEngine: FileTransferEngine,
-    private val clipboardManager: UniversalClipboardManager
+    private val clipboardManager: UniversalClipboardManager,
+    val targetPermissions: TargetPermissionManager = TargetPermissionManager(context),
+    val dualTransport: DualTransportEngine = DualTransportEngine(context)
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -81,11 +87,15 @@ class NexusPeerServer(
         )
         scope.launch { runTcpServer() }
         scope.launch { runUdpDiscoveryResponder() }
+        dualTransport.startRfcommServer { rawLine, remoteAddr ->
+            processMessage(rawLine, remoteAddr)
+        }
     }
 
     fun stop() {
         runCatching { serverSocket?.close() }
         runCatching { discoverySocket?.close() }
+        dualTransport.stopRfcommServer()
         serverSocket = null
         discoverySocket = null
         pendingApprovals.values.forEach { it.decision.complete(false) }
@@ -110,13 +120,45 @@ class NexusPeerServer(
         return code
     }
 
-    fun resolveApproval(requestId: String, approved: Boolean) {
+    fun resolveApproval(
+        requestId: String,
+        approved: Boolean,
+        grantedCapabilities: Set<TargetCapability>? = null
+    ) {
         val pending = pendingApprovals.remove(requestId) ?: return
+        if (approved) {
+            pending.selectedCapabilities = grantedCapabilities ?: pending.selectedCapabilities
+        }
         pending.decision.complete(approved)
         _state.value = _state.value.copy(
             pendingApproval = null,
-            lastEvent = if (approved) "Approved ${pending.peerName}" else "Rejected ${pending.peerName}"
+            lastEvent = if (approved) {
+                "Approved ${pending.peerName} (${pending.selectedCapabilities.size} capabilities)"
+            } else {
+                "Rejected ${pending.peerName}"
+            }
         )
+    }
+
+    fun setCapabilityEnabledImmediate(deviceId: String, capability: TargetCapability, enabled: Boolean) {
+        targetPermissions.setCapabilityEnabled(deviceId, capability, enabled)
+        if (!enabled && capability == TargetCapability.SCREEN_SHARING) {
+            NexusScreenCaptureService.stop(context)
+        }
+        security.recordAudit(
+            actorDeviceId = security.localDeviceId,
+            targetDeviceId = deviceId,
+            action = if (enabled) "CAPABILITY_GRANTED" else "CAPABILITY_REVOKED",
+            result = "OK",
+            detail = capability.label
+        )
+    }
+
+    fun revokeAllImmediate(deviceId: String) {
+        targetPermissions.revokeAll(deviceId)
+        NexusScreenCaptureService.stop(context)
+        _state.value = _state.value.copy(connectedPeerName = null, lastEvent = "All permissions revoked for $deviceId")
+        security.recordAudit(security.localDeviceId, deviceId, "ALL_PERMISSIONS_REVOKED", "OK", "Immediate stop")
     }
 
     private suspend fun runTcpServer() {
@@ -226,11 +268,14 @@ class NexusPeerServer(
                 }
 
                 val reqId = UUID.randomUUID().toString()
+                val connMethod = if (remoteIp.contains(":")) "Bluetooth RFCOMM" else "Wi-Fi"
                 val pending = PendingPeerApproval(
                     requestId = reqId,
                     peerDeviceId = peerId,
                     peerName = peerName,
-                    peerModel = peerModel,
+                    peerModel = peerModel.ifBlank { "Android Phone" },
+                    peerAndroidVersion = payload.optString("androidVersion", "Android"),
+                    connectionMethod = connMethod,
                     pairingCode = submittedCode,
                     remoteIp = remoteIp
                 )
@@ -247,6 +292,13 @@ class NexusPeerServer(
                 }
 
                 val issuedToken = security.generateOpaqueToken()
+                val sessionId = UUID.randomUUID().toString()
+                targetPermissions.setGrantsForDevice(
+                    deviceId = peerId,
+                    deviceName = peerName,
+                    sessionId = sessionId,
+                    capabilities = pending.selectedCapabilities
+                )
                 security.registerOrUpdateDevice(
                     NexusDeviceRecord(
                         deviceId = peerId,
@@ -286,16 +338,36 @@ class NexusPeerServer(
 
         _state.value = _state.value.copy(connectedPeerName = peerName)
 
+        // Authoritative target-side capability check (never trust controller claims)
+        val requiredCap = TargetCapability.forProtocolType(env.type)
+        if (requiredCap != null && !targetPermissions.isAuthorized(peerId, requiredCap)) {
+            security.recordAudit(peerId, security.localDeviceId, "CAPABILITY_BLOCKED", "DENIED", requiredCap.wireId)
+            return errorResponse(env.sessionId, "PERMISSION_REVOKED:${requiredCap.wireId}")
+        }
+
         return when (env.type) {
             NexusProtocol.MessageType.CAPABILITY_MANIFEST -> {
-                val manifest = intelligence.buildLocalManifest(
+                val baseManifest = intelligence.buildLocalManifest(
                     deviceId = security.localDeviceId,
                     bluetoothHidSupported = true,
                     wifiAvailable = true,
                     usbAvailable = false,
                     notificationsGranted = NotificationSyncRepository.hasListenerPermission(context)
                 )
-                JSONObject().put("ok", true).put("manifest", manifest.toJson()).toString()
+                val grantedWireIds = targetPermissions.authorizedCapabilityWireIds(peerId)
+                val permMap = TargetCapability.entries.associate { cap ->
+                    val status = if (targetPermissions.isAuthorized(peerId, cap)) "granted" else "denied_by_target"
+                    (cap.capabilityId.permissionKey ?: cap.wireId) to status
+                }
+                val filteredManifest = baseManifest.copy(
+                    capabilities = baseManifest.capabilities.filter { it in grantedWireIds || grantedWireIds.isNotEmpty() && it in grantedWireIds },
+                    permissions = permMap,
+                    transports = buildList {
+                        add("wifi.tcp")
+                        if (dualTransport.metrics.value.bluetoothAvailable) add("bluetooth.rfcomm")
+                    }
+                )
+                JSONObject().put("ok", true).put("manifest", filteredManifest.toJson()).toString()
             }
 
             NexusProtocol.MessageType.DEVICE_INFO,

@@ -91,7 +91,9 @@ enum class NexusRoute {
     MOBILE_GAMEPAD,
     MOBILE_SCREEN_SHARE,
     MOBILE_FILE_TRANSFER,
-    MOBILE_APPS_PERMISSIONS
+    MOBILE_APPS_PERMISSIONS,
+    MOBILE_TARGET_DASHBOARD,
+    MOBILE_TRANSPORT_MANAGER
 }
 
 @Composable
@@ -366,7 +368,9 @@ fun NexusRoot(
                 NexusRoute.MOBILE_GAMEPAD,
                 NexusRoute.MOBILE_SCREEN_SHARE,
                 NexusRoute.MOBILE_FILE_TRANSFER,
-                NexusRoute.MOBILE_APPS_PERMISSIONS
+                NexusRoute.MOBILE_APPS_PERMISSIONS,
+                NexusRoute.MOBILE_TARGET_DASHBOARD,
+                NexusRoute.MOBILE_TRANSPORT_MANAGER
             ),
             onSelectPanel = ::openPanel,
             onHome = { selectHubTab(NexusRoute.HOME) },
@@ -809,6 +813,16 @@ private fun NexusScreenContent(
             onBack = onNavigateBack
         )
         NexusRoute.MOBILE_APPS_PERMISSIONS -> com.novapad.bthid.ecosystem.mobile.MobileAppLauncherAndPermissionsScreen(
+            coordinator = ecosystemCoordinator,
+            onBack = onNavigateBack,
+            onOpenTargetDashboard = { onNavigate(NexusRoute.MOBILE_TARGET_DASHBOARD) },
+            onOpenTransportManager = { onNavigate(NexusRoute.MOBILE_TRANSPORT_MANAGER) }
+        )
+        NexusRoute.MOBILE_TARGET_DASHBOARD -> com.novapad.bthid.ecosystem.mobile.TargetSessionDashboardScreen(
+            coordinator = ecosystemCoordinator,
+            onBack = onNavigateBack
+        )
+        NexusRoute.MOBILE_TRANSPORT_MANAGER -> com.novapad.bthid.ecosystem.mobile.TransportManagerScreen(
             coordinator = ecosystemCoordinator,
             onBack = onNavigateBack
         )
