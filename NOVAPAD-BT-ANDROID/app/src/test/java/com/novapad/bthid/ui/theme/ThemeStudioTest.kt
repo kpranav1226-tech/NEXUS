@@ -14,9 +14,9 @@ class ThemeStudioTest {
         assertEquals("nexus_dark", def.id)
         assertEquals("NEXUS Dark", def.name)
         assertFalse(def.isLight)
-        assertEquals(Color(0xFF080808), def.background)
-        assertEquals(Color(0xFF171717), def.card)
-        assertEquals(Color(0xFF39FF14), def.primaryAccent)
+        assertEquals(Color(0xFF03070D), def.background)
+        assertEquals(Color(0xFF081521), def.card)
+        assertEquals(Color(0xFF00D9FF), def.primaryAccent)
     }
 
     @Test

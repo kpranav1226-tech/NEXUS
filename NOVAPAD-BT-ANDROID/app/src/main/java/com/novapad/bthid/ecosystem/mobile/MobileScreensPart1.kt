@@ -8,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -51,7 +53,8 @@ data class MobileCandidateTarget(
     val nexusVersion: String = "v2.0",
     val host: String,
     val port: Int = NexusPeerServer.DEFAULT_PEER_PORT,
-    val alreadyTrusted: Boolean = false
+    val alreadyTrusted: Boolean = false,
+    val prefilledCode: String = ""
 )
 
 @Composable
@@ -179,6 +182,7 @@ fun MobileDeviceDiscoveryScreen(
     val eco by coordinator.uiState.collectAsState()
     val peerHost by coordinator.peerServer.state.collectAsState()
     var showManualDialog by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
     var manualIp by remember { mutableStateOf("") }
     var manualPort by remember { mutableStateOf(NexusPeerServer.DEFAULT_PEER_PORT.toString()) }
 
@@ -186,9 +190,20 @@ fun MobileDeviceDiscoveryScreen(
         coordinator.selectTargetCategory(TargetDeviceType.MOBILE_PHONE)
     }
 
+    if (showQrScanner) {
+        MobileQrScannerDialog(
+            onDismiss = { showQrScanner = false },
+            onScanned = { cand, _ ->
+                showQrScanner = false
+                showManualDialog = false
+                onSelectCandidate(cand)
+            }
+        )
+    }
+
     if (showManualDialog) {
         NexusDialog(
-            title = "Enter Peer IP / Host",
+            title = "Connect via QR or IP",
             onDismiss = { showManualDialog = false },
             confirmText = "Continue",
             onConfirm = {
@@ -207,6 +222,12 @@ fun MobileDeviceDiscoveryScreen(
                 }
             }
         ) {
+            NexusPrimaryButton(
+                text = "Scan Peer QR Code",
+                icon = Icons.Outlined.QrCodeScanner,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { showQrScanner = true }
+            )
             OutlinedTextField(
                 value = manualIp,
                 onValueChange = { manualIp = it },
@@ -220,14 +241,43 @@ fun MobileDeviceDiscoveryScreen(
                 singleLine = true
             )
             HorizontalDivider(color = MobileColors.Border)
-            Text(
-                text = peerHost.activePairingCode?.let { "This phone's pairing code: $it (${peerHost.localIp}:${peerHost.port})" }
-                    ?: "Or host this phone so another device can connect to it.",
-                color = MobileColors.TextSecondary,
-                fontSize = 12.sp
-            )
+            val qrCodeStr = peerHost.activePairingCode?.let { code ->
+                MobileQrCodec.buildPeerQrPayload(
+                    deviceId = eco.localDeviceId,
+                    host = peerHost.localIp,
+                    port = peerHost.port,
+                    code = code
+                )
+            }
+            val qrBmp = remember(qrCodeStr) {
+                qrCodeStr?.let { MobileQrCodec.generateQrBitmap(it, 360)?.asImageBitmap() }
+            }
+            if (qrBmp != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White)
+                        .padding(8.dp)
+                ) {
+                    Image(bitmap = qrBmp, contentDescription = "Mobile Peer QR", modifier = Modifier.size(164.dp))
+                }
+                Text(
+                    text = "Code: ${peerHost.activePairingCode} • ${peerHost.localIp}:${peerHost.port}",
+                    color = MobileColors.Cyan,
+                    fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+            } else {
+                Text(
+                    text = "Or host this phone to display a scannable QR code.",
+                    color = MobileColors.TextSecondary,
+                    fontSize = 12.sp
+                )
+            }
             NexusSecondaryButton(
-                text = if (peerHost.isRunning) "Generate New Pair Code" else "Host This Phone",
+                text = if (peerHost.isRunning && peerHost.activePairingCode != null) "Regenerate QR Code" else "Show My QR Code",
+                icon = Icons.Outlined.QrCode2,
                 onClick = {
                     if (!peerHost.isRunning) coordinator.peerServer.start()
                     coordinator.peerServer.generatePairingSession()
@@ -386,7 +436,7 @@ fun MobileConnectionRequestScreen(
     onConnected: () -> Unit
 ) {
     val eco by coordinator.uiState.collectAsState()
-    var pairingCode by remember { mutableStateOf("") }
+    var pairingCode by remember(candidate) { mutableStateOf(candidate.prefilledCode) }
     var submittedConnect by remember { mutableStateOf(false) }
 
     LaunchedEffect(eco.connectionState, eco.activeTarget) {
