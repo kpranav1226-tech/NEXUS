@@ -346,6 +346,15 @@ class NexusPeerServer(
         }
 
         return when (env.type) {
+            NexusProtocol.MessageType.HEARTBEAT -> {
+                JSONObject()
+                    .put("ok", true)
+                    .put("type", NexusProtocol.MessageType.HEARTBEAT)
+                    .put("serverTimeMs", System.currentTimeMillis())
+                    .put("authorizedCount", targetPermissions.authorizedCapabilityWireIds(peerId).size)
+                    .toString()
+            }
+
             NexusProtocol.MessageType.CAPABILITY_MANIFEST -> {
                 val baseManifest = intelligence.buildLocalManifest(
                     deviceId = security.localDeviceId,

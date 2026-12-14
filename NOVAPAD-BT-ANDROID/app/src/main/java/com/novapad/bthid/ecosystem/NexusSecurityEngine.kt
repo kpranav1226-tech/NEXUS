@@ -90,6 +90,11 @@ class NexusSecurityEngine(context: Context) {
         if (deviceId.isBlank() || token.isNullOrBlank()) return false
         val rec = _trustedDevices.value.firstOrNull { it.deviceId == deviceId && it.trusted }
             ?: return false
+        val lastConn = rec.lastConnectedMs ?: 0L
+        if (lastConn > 0L && (System.currentTimeMillis() - lastConn) > SESSION_TTL_MS) {
+            recordAudit(deviceId, localDeviceId, "SESSION_EXPIRED", "REJECTED", "Exceeded 24h session TTL")
+            return false
+        }
         return constantTimeEquals(rec.authToken, token)
     }
 
@@ -166,7 +171,7 @@ class NexusSecurityEngine(context: Context) {
                 put("port", d.port)
                 put("bluetoothAddress", d.bluetoothAddress ?: "")
                 put("certSha256", d.certSha256)
-                put("authToken", d.authToken)
+                put("authToken", NexusKeystoreCrypto.encryptLocalSecret(d.authToken))
                 put("trusted", d.trusted)
                 put("oneSessionOnly", d.oneSessionOnly)
                 put("lastSeenMs", d.lastSeenMs)
@@ -202,7 +207,7 @@ class NexusSecurityEngine(context: Context) {
                             port = o.optInt("port", NexusProtocol.DEFAULT_PORT),
                             bluetoothAddress = o.optString("bluetoothAddress").ifBlank { null },
                             certSha256 = o.optString("certSha256", ""),
-                            authToken = o.optString("authToken", ""),
+                            authToken = NexusKeystoreCrypto.decryptLocalSecret(o.optString("authToken", "")),
                             trusted = o.optBoolean("trusted", false),
                             oneSessionOnly = o.optBoolean("oneSessionOnly", false),
                             lastSeenMs = o.optLong("lastSeenMs", 0L),
@@ -265,5 +270,6 @@ class NexusSecurityEngine(context: Context) {
         private const val KEY_AUDIT_LOG = "audit_log"
         private const val MAX_REPLAY_CACHE = 512
         private const val MAX_AUDIT_EVENTS = 200
+        private const val SESSION_TTL_MS = 24L * 60L * 60L * 1000L
     }
 }

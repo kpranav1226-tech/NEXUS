@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace = "com.novapad.bthid"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.novapad.bthid"
         minSdk = 28 // BluetoothHidDevice requires Android 9 (API 28)
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

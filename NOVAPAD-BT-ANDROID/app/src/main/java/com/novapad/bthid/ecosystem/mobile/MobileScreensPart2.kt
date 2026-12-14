@@ -69,6 +69,17 @@ fun MobileRemoteControlScreen(
     val eco by coordinator.uiState.collectAsState()
     var selectedMode by remember { mutableIntStateOf(0) } // 0=Touchpad, 1=Navigation, 2=Keyboard
     var textInput by remember { mutableStateOf("") }
+    var showAccessibilityDisclosure by remember { mutableStateOf(false) }
+
+    if (showAccessibilityDisclosure) {
+        AccessibilityDisclosureDialog(
+            onDismiss = { showAccessibilityDisclosure = false },
+            onAccept = {
+                showAccessibilityDisclosure = false
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -274,7 +285,7 @@ fun MobileRemoteControlScreen(
                                 text = "Open Accessibility Settings",
                                 icon = Icons.Outlined.AccessibilityNew,
                                 modifier = Modifier.fillMaxWidth(),
-                                onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                                onClick = { showAccessibilityDisclosure = true }
                             )
                         }
                     }

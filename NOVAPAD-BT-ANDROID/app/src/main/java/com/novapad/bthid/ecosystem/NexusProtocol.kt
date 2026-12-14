@@ -16,6 +16,7 @@ object NexusProtocol {
 
     object MessageType {
         const val PING = "ping"
+        const val HEARTBEAT = "HEARTBEAT"
         const val PAIR_REQUEST = "PAIR_REQUEST"
         const val PAIR_APPROVAL = "PAIR_APPROVAL"
         const val AUTHENTICATION_RESULT = "AUTHENTICATION_RESULT"

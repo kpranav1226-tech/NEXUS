@@ -33,6 +33,17 @@ fun MobileAppLauncherAndPermissionsScreen(
     val eco by coordinator.uiState.collectAsState()
     var tabIndex by remember { mutableIntStateOf(0) } // 0 = Apps, 1 = Permissions
     var searchQuery by remember { mutableStateOf("") }
+    var showAccessibilityDisclosure by remember { mutableStateOf(false) }
+
+    if (showAccessibilityDisclosure) {
+        AccessibilityDisclosureDialog(
+            onDismiss = { showAccessibilityDisclosure = false },
+            onAccept = {
+                showAccessibilityDisclosure = false
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        )
+    }
 
     LaunchedEffect(eco.activeTarget) {
         if (eco.activeTarget != null) {
@@ -125,7 +136,7 @@ fun MobileAppLauncherAndPermissionsScreen(
                     text = "Accessibility",
                     icon = Icons.Outlined.AccessibilityNew,
                     modifier = Modifier.weight(1f),
-                    onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    onClick = { showAccessibilityDisclosure = true }
                 )
                 NexusSecondaryButton(
                     text = "Notifications",
@@ -161,5 +172,29 @@ fun MobileAppLauncherAndPermissionsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun AccessibilityDisclosureDialog(
+    onDismiss: () -> Unit,
+    onAccept: () -> Unit
+) {
+    NexusDialog(
+        title = "Accessibility Service Disclosure",
+        onDismiss = onDismiss,
+        confirmText = "I Understand, Continue",
+        onConfirm = onAccept
+    ) {
+        Text(
+            text = "NEXUS Remote Control uses Android AccessibilityService ONLY when you explicitly enable it to perform Back, Home, Recents, pointer tap/swipe gestures, and focused text input on this device from an approved NEXUS peer.",
+            color = MobileColors.TextPrimary,
+            fontSize = 12.sp
+        )
+        Text(
+            text = "NEXUS is not an accessibility tool and never collects screen content, passwords, or background data. You can disable this permission at any time in Android Settings.",
+            color = MobileColors.TextSecondary,
+            fontSize = 11.sp
+        )
     }
 }
