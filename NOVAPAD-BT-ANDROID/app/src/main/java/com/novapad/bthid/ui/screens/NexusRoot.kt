@@ -45,6 +45,7 @@ import com.novapad.bthid.features.protools.*
 import com.novapad.bthid.model.NexusSettings
 import com.novapad.bthid.model.OrientationMode
 import com.novapad.bthid.ui.theme.*
+import kotlinx.coroutines.launch
 
 enum class NexusRoute {
     ONBOARDING,
@@ -109,6 +110,10 @@ fun NexusRoot(
     onRegisterVolumeKeyInterceptor: (((android.view.KeyEvent) -> Boolean)?, (() -> Unit)?) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val userProfileRepo = remember { com.novapad.bthid.ecosystem.UserProfileRepository(context.applicationContext) }
+    val initialProfile = remember { userProfileRepo.readInitialBlocking() }
+    val userProfile by userProfileRepo.profileFlow.collectAsState(initial = initialProfile)
     val proToolsRepo = remember { ProToolsRepository(context.applicationContext, settings) }
     val macroEngine = remember { MacroEngine(hidController) }
     val airMouseRepo = remember { AirMouseSettingsRepository(context.applicationContext) }
@@ -213,9 +218,15 @@ fun NexusRoot(
     }
 
     val backStackController = remember {
-        NexusBackStackController(
-            initialRoute = if (settings.hasCompletedOnboarding) NexusRoute.TARGET_SELECTION else NexusRoute.ONBOARDING
-        )
+        val startRoute = when {
+            !initialProfile.onboardingCompleted -> NexusRoute.ONBOARDING
+            initialProfile.selectedDeviceCategory == com.novapad.bthid.ecosystem.TargetDeviceType.MOBILE_PHONE.name ->
+                NexusRoute.MOBILE_DASHBOARD
+            initialProfile.selectedDeviceCategory == com.novapad.bthid.ecosystem.TargetDeviceType.LAPTOP_PC.name ->
+                NexusRoute.HOME
+            else -> NexusRoute.TARGET_SELECTION
+        }
+        NexusBackStackController(initialRoute = startRoute)
     }
     val route = backStackController.currentRoute
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -397,6 +408,34 @@ fun NexusRoot(
                     pcMonitorClient = pcMonitorClient,
                     universalConnectionManager = universalConnectionManager,
                     ecosystemCoordinator = ecosystemCoordinator,
+                    userProfile = userProfile,
+                    onCompleteOnboarding = { name ->
+                        scope.launch {
+                            userProfileRepo.completeOnboarding(name)
+                            settings.hasCompletedOnboarding = true
+                            settings.save()
+                            navigateTo(NexusRoute.TARGET_SELECTION)
+                        }
+                    },
+                    onSelectCategory = { cat ->
+                        scope.launch { userProfileRepo.setSelectedDeviceCategory(cat) }
+                        ecosystemCoordinator.selectTargetCategory(cat)
+                        when (cat) {
+                            com.novapad.bthid.ecosystem.TargetDeviceType.MOBILE_PHONE -> navigateTo(NexusRoute.MOBILE_DASHBOARD)
+                            com.novapad.bthid.ecosystem.TargetDeviceType.LAPTOP_PC -> navigateTo(NexusRoute.HOME)
+                        }
+                    },
+                    onUpdateUserName = { newName ->
+                        scope.launch { userProfileRepo.updateUserName(newName) }
+                    },
+                    onResetOnboarding = {
+                        scope.launch {
+                            userProfileRepo.resetOnboarding()
+                            settings.hasCompletedOnboarding = false
+                            settings.save()
+                            backStackController.replaceRoot(NexusRoute.ONBOARDING)
+                        }
+                    },
                     selectedMobileCandidate = selectedMobileCandidate,
                     onSelectMobileCandidate = { selectedMobileCandidate = it },
                     themeRepo = themeRepo,
@@ -443,6 +482,11 @@ private fun NexusScreenContent(
     pcMonitorClient: com.novapad.bthid.features.pcmonitor.PcMonitorClient,
     universalConnectionManager: com.novapad.bthid.core.connections.UniversalConnectionManager,
     ecosystemCoordinator: com.novapad.bthid.ecosystem.NexusEcosystemCoordinator,
+    userProfile: com.novapad.bthid.ecosystem.NexusUserProfile,
+    onCompleteOnboarding: (String) -> Unit,
+    onSelectCategory: (com.novapad.bthid.ecosystem.TargetDeviceType) -> Unit,
+    onUpdateUserName: (String) -> Unit,
+    onResetOnboarding: () -> Unit,
     selectedMobileCandidate: com.novapad.bthid.ecosystem.mobile.MobileCandidateTarget?,
     onSelectMobileCandidate: (com.novapad.bthid.ecosystem.mobile.MobileCandidateTarget) -> Unit,
     themeRepo: ThemeRepository,
@@ -459,19 +503,13 @@ private fun NexusScreenContent(
     onOpenGamepad: () -> Unit
 ) {
     when (route) {
-        NexusRoute.ONBOARDING -> OnboardingScreen(
-            hasPermissions = hasPermissions,
-            onRequestPermissions = onRequestPermissions,
-            onFinish = {
-                settings.hasCompletedOnboarding = true
-                settings.save()
-                onNavigate(NexusRoute.TARGET_SELECTION)
-            }
+        NexusRoute.ONBOARDING -> com.novapad.bthid.ecosystem.mobile.WelcomeNameOnboardingScreen(
+            onContinue = onCompleteOnboarding
         )
         NexusRoute.HOME -> HomeScreen(
             hidController = hidController,
             monitorClient = pcMonitorClient,
-            userName = "Pranav",
+            userName = userProfile.userName.ifBlank { "User" },
             hasPermissions = hasPermissions,
             navPanelOrder = navLayoutSettings.order,
             onRequestPermissions = onRequestPermissions,
@@ -504,7 +542,12 @@ private fun NexusScreenContent(
             onOpenKeyboardSettings = { onNavigate(NexusRoute.KEYBOARD_SETTINGS) },
             onOpenGamepadSettings = { onNavigate(NexusRoute.GAMEPAD_SETTINGS) },
             onOpenNavigationLayout = { onNavigate(NexusRoute.NAVIGATION_LAYOUT) },
-            onOrientationChanged = onOrientationChanged
+            onOrientationChanged = onOrientationChanged,
+            userName = userProfile.userName,
+            onboardingCompleted = userProfile.onboardingCompleted,
+            onUpdateUserName = onUpdateUserName,
+            onResetOnboarding = onResetOnboarding,
+            onSwitchDeviceCategory = { onNavigate(NexusRoute.TARGET_SELECTION) }
         )
         NexusRoute.MOUSE -> MouseScreen(
             hidController = hidController,
@@ -751,11 +794,8 @@ private fun NexusScreenContent(
             onBack = onNavigateBack
         )
         NexusRoute.TARGET_SELECTION -> com.novapad.bthid.ecosystem.mobile.MobileDeviceSelectionScreen(
-            onSelectMobilePhone = { onNavigate(NexusRoute.MOBILE_DISCOVERY) },
-            onSelectLaptopPc = {
-                ecosystemCoordinator.selectTargetCategory(com.novapad.bthid.ecosystem.TargetDeviceType.LAPTOP_PC)
-                onNavigate(NexusRoute.CATEGORY_WORKSPACE)
-            }
+            onSelectMobilePhone = { onSelectCategory(com.novapad.bthid.ecosystem.TargetDeviceType.MOBILE_PHONE) },
+            onSelectLaptopPc = { onSelectCategory(com.novapad.bthid.ecosystem.TargetDeviceType.LAPTOP_PC) }
         )
         NexusRoute.MOBILE_DISCOVERY -> com.novapad.bthid.ecosystem.mobile.MobileDeviceDiscoveryScreen(
             coordinator = ecosystemCoordinator,
@@ -781,6 +821,7 @@ private fun NexusScreenContent(
             )
         }
         NexusRoute.MOBILE_DASHBOARD -> com.novapad.bthid.ecosystem.mobile.MobileDashboardScreen(
+            userName = userProfile.userName,
             coordinator = ecosystemCoordinator,
             onBack = onNavigateBack,
             onSwitchDevice = { onNavigate(NexusRoute.MOBILE_DISCOVERY) },

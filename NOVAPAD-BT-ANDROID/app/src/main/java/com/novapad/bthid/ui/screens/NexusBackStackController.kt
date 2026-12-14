@@ -33,11 +33,19 @@ class NexusBackStackController(
         lastRootBackPressMs = null
         val current = currentRoute
         if (target == current) return
-        if (current == NexusRoute.ONBOARDING && target == NexusRoute.HOME) {
+        if (current == NexusRoute.ONBOARDING &&
+            (target == NexusRoute.HOME || target == NexusRoute.TARGET_SELECTION)
+        ) {
             _stack.clear()
-            _stack.add(NexusRoute.HOME)
+            _stack.add(target)
             return
         }
+        _stack.add(target)
+    }
+
+    fun replaceRoot(target: NexusRoute) {
+        lastRootBackPressMs = null
+        _stack.clear()
         _stack.add(target)
     }
 

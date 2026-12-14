@@ -39,17 +39,17 @@ object NexusThemePresets {
         name = "NEXUS Dark",
         subtitle = "Default",
         isLight = false,
-        background = Color(0xFF03070D),
-        surface = Color(0xFF060D16),
-        card = Color(0xFF081521),
-        elevatedCard = Color(0xFF0D1C2B),
-        primaryAccent = Color(0xFF00D9FF),
-        secondaryAccent = Color(0xFF258BFF),
-        textPrimary = Color(0xFFFFFFFF),
-        textSecondary = Color(0xFFA8B6C5),
-        textMuted = Color(0xFF718397),
-        border = Color(0xFF183B55),
-        graphAccent = Color(0xFFA855F7)
+        background = NexusPaletteTokens.MainBackground,
+        surface = NexusPaletteTokens.SecondaryBackground,
+        card = NexusPaletteTokens.PrimaryCard,
+        elevatedCard = NexusPaletteTokens.SecondaryCard,
+        primaryAccent = NexusPaletteTokens.PrimaryCyan,
+        secondaryAccent = NexusPaletteTokens.ElectricBlue,
+        textPrimary = NexusPaletteTokens.PrimaryText,
+        textSecondary = NexusPaletteTokens.SecondaryText,
+        textMuted = NexusPaletteTokens.MutedText,
+        border = NexusPaletteTokens.Border,
+        graphAccent = NexusPaletteTokens.PurpleAccent
     )
 
     val All: List<NexusThemePalette> = listOf(

@@ -41,23 +41,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.novapad.bthid.ui.theme.NexusPaletteTokens
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 object MobileColors {
-    val Background = Color(0xFF03070D)
-    val Card = Color(0xFF081521)
-    val SecondaryCard = Color(0xFF0D1C2B)
-    val Cyan = Color(0xFF00D9FF)
-    val ElectricBlue = Color(0xFF258BFF)
-    val Purple = Color(0xFFA855F7)
-    val TextPrimary = Color(0xFFFFFFFF)
-    val TextSecondary = Color(0xFFA8B6C5)
-    val Connected = Color(0xFF21E6A1)
-    val Border = Color(0xFF183B55)
-    val Error = Color(0xFFEF4444)
-    val Warning = Color(0xFFF59E0B)
+    val Background = NexusPaletteTokens.MainBackground
+    val SecondaryBackground = NexusPaletteTokens.SecondaryBackground
+    val Card = NexusPaletteTokens.PrimaryCard
+    val SecondaryCard = NexusPaletteTokens.SecondaryCard
+    val ElevatedCard = NexusPaletteTokens.ElevatedCard
+    val Cyan = NexusPaletteTokens.PrimaryCyan
+    val ElectricBlue = NexusPaletteTokens.ElectricBlue
+    val DeepBlue = NexusPaletteTokens.DeepBlue
+    val Purple = NexusPaletteTokens.PurpleAccent
+    val TextPrimary = NexusPaletteTokens.PrimaryText
+    val TextSecondary = NexusPaletteTokens.SecondaryText
+    val MutedText = NexusPaletteTokens.MutedText
+    val Connected = NexusPaletteTokens.Success
+    val Border = NexusPaletteTokens.Border
+    val Error = NexusPaletteTokens.Error
+    val Warning = NexusPaletteTokens.Warning
 }
 
 @Composable

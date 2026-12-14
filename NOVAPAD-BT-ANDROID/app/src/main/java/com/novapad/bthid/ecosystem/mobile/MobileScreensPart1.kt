@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.novapad.bthid.ecosystem.EcosystemConnectionState
@@ -640,6 +641,7 @@ private fun InfoKeyValueRow(label: String, value: String) {
 
 @Composable
 fun MobileDashboardScreen(
+    userName: String,
     coordinator: NexusEcosystemCoordinator,
     onBack: () -> Unit,
     onSwitchDevice: () -> Unit,
@@ -677,6 +679,19 @@ fun MobileDashboardScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Personalized Greeting matching Laptop Mode
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                Text("Welcome back,", color = MobileColors.TextSecondary, fontSize = 13.sp)
+                Text(
+                    text = userName.ifBlank { "User" },
+                    color = MobileColors.TextPrimary,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             // Connected Device Header Card
             Row(
                 modifier = Modifier
@@ -711,8 +726,17 @@ fun MobileDashboardScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(MobileColors.SecondaryCard)
                 ) {
-                    Icon(Icons.Outlined.SwapHoriz, contentDescription = "Switch Device", tint = MobileColors.TextPrimary)
+                    Icon(Icons.Outlined.SwapHoriz, contentDescription = "Connect or Switch Device", tint = MobileColors.Cyan)
                 }
+            }
+
+            if (!isConnected) {
+                NexusPrimaryButton(
+                    text = "Connect Device",
+                    icon = Icons.Outlined.Link,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onSwitchDevice
+                )
             }
 
             // 2-Column Feature Grid (8 cards matching reference)

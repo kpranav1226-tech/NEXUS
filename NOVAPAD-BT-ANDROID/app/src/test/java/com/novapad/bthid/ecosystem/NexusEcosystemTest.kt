@@ -159,4 +159,18 @@ class NexusEcosystemTest {
         assertEquals(3, TargetCapability.defaultConservativeSet().size)
         assertEquals(3, TransportModePreference.entries.size)
     }
+
+    @Test
+    fun userProfileValidation_andOnboardingBackStackRules() {
+        assertEquals(null, UserProfileRepository.validateName("   ").first)
+        assertEquals("Pranav Kumar", UserProfileRepository.validateName("  Pranav   Kumar  ").first)
+        assertEquals(null, UserProfileRepository.validateName("A".repeat(45)).first)
+
+        val ctrl = com.novapad.bthid.ui.screens.NexusBackStackController(
+            initialRoute = com.novapad.bthid.ui.screens.NexusRoute.ONBOARDING
+        )
+        ctrl.push(com.novapad.bthid.ui.screens.NexusRoute.TARGET_SELECTION)
+        assertEquals(com.novapad.bthid.ui.screens.NexusRoute.TARGET_SELECTION, ctrl.currentRoute)
+        assertFalse(ctrl.canPop)
+    }
 }

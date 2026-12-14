@@ -255,8 +255,84 @@ fun SettingsScreen(
     onOpenKeyboardSettings: () -> Unit,
     onOpenGamepadSettings: () -> Unit,
     onOpenNavigationLayout: () -> Unit,
-    onOrientationChanged: (OrientationMode) -> Unit
+    onOrientationChanged: (OrientationMode) -> Unit,
+    userName: String = "",
+    onboardingCompleted: Boolean = true,
+    onUpdateUserName: (String) -> Unit = {},
+    onResetOnboarding: () -> Unit = {},
+    onSwitchDeviceCategory: () -> Unit = {}
 ) {
+    var showEditNameDialog by remember { mutableStateOf(false) }
+    var editedName by remember(userName) { mutableStateOf(userName) }
+    var nameError by remember { mutableStateOf<String?>(null) }
+    var showResetConfirm by remember { mutableStateOf(false) }
+
+    if (showEditNameDialog) {
+        AlertDialog(
+            onDismissRequest = { showEditNameDialog = false },
+            containerColor = NexusCard,
+            title = { Text("Edit Display Name", color = NexusTextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = editedName,
+                        onValueChange = {
+                            editedName = it
+                            nameError = null
+                        },
+                        label = { Text("Display Name") },
+                        singleLine = true,
+                        isError = nameError != null
+                    )
+                    nameError?.let {
+                        Text(it, color = NexusError, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val (valid, err) = com.novapad.bthid.ecosystem.UserProfileRepository.validateName(editedName)
+                        if (valid != null) {
+                            onUpdateUserName(valid)
+                            showEditNameDialog = false
+                        } else {
+                            nameError = err
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NexusPrimary, contentColor = Color.Black)
+                ) { Text("Save", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditNameDialog = false }) {
+                    Text("Cancel", color = NexusTextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            containerColor = NexusCard,
+            title = { Text("Reset Onboarding?", color = NexusTextPrimary, fontWeight = FontWeight.Bold) },
+            text = { Text("This clears your saved display name and shows the welcome name setup on next start.", color = NexusTextSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetConfirm = false
+                        onResetOnboarding()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NexusError, contentColor = Color.White)
+                ) { Text("Reset", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) {
+                    Text("Cancel", color = NexusTextSecondary)
+                }
+            }
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -266,6 +342,46 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text("Settings", color = NexusTextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+
+        // Profile & Onboarding Section
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(NexusCard)
+                .border(1.dp, NexusBorder, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Profile", color = NexusTextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(userName.ifBlank { "Not set" }, color = NexusTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Onboarding: ${if (onboardingCompleted) "Completed" else "Pending"}",
+                        color = NexusPrimary,
+                        fontSize = 11.sp
+                    )
+                }
+                OutlinedButton(onClick = {
+                    editedName = userName
+                    nameError = null
+                    showEditNameDialog = true
+                }) { Text("Edit Name", fontSize = 12.sp) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onSwitchDeviceCategory, modifier = Modifier.weight(1f)) {
+                    Text("Switch Target Type", fontSize = 11.sp)
+                }
+                OutlinedButton(onClick = { showResetConfirm = true }, modifier = Modifier.weight(1f)) {
+                    Text("Reset Onboarding", color = NexusError, fontSize = 11.sp)
+                }
+            }
+        }
 
         SettingsNavRow("Appearance", "Themes, dark mode, accent & textures", Icons.Outlined.Palette, onOpenThemeStudio)
         SettingsNavRow("Connection", "QR pairing, Wi-Fi Direct, USB, Bluetooth", Icons.Outlined.Wifi, onOpenConnections)
