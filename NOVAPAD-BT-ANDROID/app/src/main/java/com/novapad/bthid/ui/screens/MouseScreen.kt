@@ -37,7 +37,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.novapad.bthid.bluetooth.BluetoothHidController
+import com.novapad.bthid.bluetooth.HidConnectionState
 import com.novapad.bthid.bluetooth.MouseInputSource
+import com.novapad.bthid.features.pcmonitor.MonitorConnectionState
+import com.novapad.bthid.features.pcmonitor.PcMonitorClient
 import com.novapad.bthid.core.input.InputEngine
 import com.novapad.bthid.features.mouse.gestures.GestureActionMapper
 import com.novapad.bthid.features.mouse.gestures.GestureSettingsData
@@ -57,11 +60,39 @@ fun MouseScreen(
     gestureRepo: GestureSettingsRepository,
     onBack: () -> Unit,
     onOpenMouseSettings: () -> Unit,
-    onOpenGestureSettings: () -> Unit
+    onOpenGestureSettings: () -> Unit,
+    monitorClient: PcMonitorClient? = null
 ) {
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var dragModeActive by remember { mutableStateOf(false) }
     val gestureSettings by gestureRepo.settings.collectAsState()
+    val btState by hidController.connectionState.collectAsState()
+    val monState = monitorClient?.uiState?.collectAsState()?.value
+    val useWifiMouse = btState != HidConnectionState.CONNECTED &&
+        monState?.connectionState == MonitorConnectionState.CONNECTED
+
+    fun dispatchMove(dx: Int, dy: Int) {
+        if (useWifiMouse) monitorClient?.sendMouseMove(dx, dy) else hidController.moveMouse(dx, dy)
+    }
+
+    fun dispatchScroll(steps: Int) {
+        if (useWifiMouse) monitorClient?.sendMouseScroll(steps * 120) else hidController.moveMouse(0, 0, steps)
+    }
+
+    fun dispatchClick(buttonIndex: Int, doubleClick: Boolean = false) {
+        if (useWifiMouse) {
+            val btn = when (buttonIndex) {
+                1 -> "RIGHT"
+                2 -> "MIDDLE"
+                else -> "LEFT"
+            }
+            monitorClient?.sendMouseClick(btn, doubleClick)
+        } else if (doubleClick) {
+            hidController.doubleTapMouseButton(buttonIndex)
+        } else {
+            hidController.tapMouseButton(buttonIndex)
+        }
+    }
 
     DisposableEffect(Unit) {
         hidController.acquireMouseSource(MouseInputSource.TOUCH_MOUSE)
@@ -123,7 +154,10 @@ fun MouseScreen(
                     gestureSettings = gestureSettings,
                     primaryBtnIndex = primaryBtnIndex,
                     secondaryBtnIndex = secondaryBtnIndex,
-                    modifier = Modifier.weight(0.73f).fillMaxHeight()
+                    modifier = Modifier.weight(0.73f).fillMaxHeight(),
+                    onWifiMove = if (useWifiMouse) ::dispatchMove else null,
+                    onWifiScroll = if (useWifiMouse) ::dispatchScroll else null,
+                    onWifiClick = if (useWifiMouse) { btn -> dispatchClick(btn) } else null
                 )
 
                 Column(
@@ -139,19 +173,26 @@ fun MouseScreen(
                             accent = NexusPrimary,
                             hapticEnabled = settings.hapticEnabled,
                             modifier = Modifier.weight(1f).fillMaxHeight()
-                        ) { hidController.setMouseButton(primaryBtnIndex, it) }
+                        ) {
+                            if (useWifiMouse) { if (!it) dispatchClick(primaryBtnIndex) }
+                            else hidController.setMouseButton(primaryBtnIndex, it)
+                        }
                         MouseClickTile(
                             label = "R",
                             accent = NexusPrimary,
                             hapticEnabled = settings.hapticEnabled,
                             modifier = Modifier.weight(1f).fillMaxHeight()
-                        ) { hidController.setMouseButton(secondaryBtnIndex, it) }
+                        ) {
+                            if (useWifiMouse) { if (!it) dispatchClick(secondaryBtnIndex) }
+                            else hidController.setMouseButton(secondaryBtnIndex, it)
+                        }
                     }
 
                     VerticalScrollPad(
                         hidController = hidController,
                         settings = settings,
-                        modifier = Modifier.fillMaxWidth().weight(1f)
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        onWifiScroll = if (useWifiMouse) ::dispatchScroll else null
                     )
 
                     Row(
@@ -170,7 +211,7 @@ fun MouseScreen(
                             icon = Icons.Outlined.MoreHoriz,
                             active = false,
                             modifier = Modifier.weight(0.7f).fillMaxHeight(),
-                            onClick = { hidController.tapMouseButton(2) }
+                            onClick = { dispatchClick(2) }
                         )
                     }
                 }
@@ -183,7 +224,10 @@ fun MouseScreen(
                 gestureSettings = gestureSettings,
                 primaryBtnIndex = primaryBtnIndex,
                 secondaryBtnIndex = secondaryBtnIndex,
-                modifier = Modifier.fillMaxWidth().weight(1f)
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                onWifiMove = if (useWifiMouse) ::dispatchMove else null,
+                onWifiScroll = if (useWifiMouse) ::dispatchScroll else null,
+                onWifiClick = if (useWifiMouse) { btn -> dispatchClick(btn) } else null
             )
 
             Row(
@@ -195,12 +239,16 @@ fun MouseScreen(
                     accent = NexusPrimary,
                     hapticEnabled = settings.hapticEnabled,
                     modifier = Modifier.weight(1.3f).fillMaxHeight()
-                ) { hidController.setMouseButton(primaryBtnIndex, it) }
+                ) {
+                    if (useWifiMouse) { if (!it) dispatchClick(primaryBtnIndex) }
+                    else hidController.setMouseButton(primaryBtnIndex, it)
+                }
 
                 VerticalScrollPad(
                     hidController = hidController,
                     settings = settings,
-                    modifier = Modifier.weight(0.75f).fillMaxHeight()
+                    modifier = Modifier.weight(0.75f).fillMaxHeight(),
+                    onWifiScroll = if (useWifiMouse) ::dispatchScroll else null
                 )
 
                 MouseClickTile(
@@ -208,7 +256,10 @@ fun MouseScreen(
                     accent = NexusPrimary,
                     hapticEnabled = settings.hapticEnabled,
                     modifier = Modifier.weight(1.3f).fillMaxHeight()
-                ) { hidController.setMouseButton(secondaryBtnIndex, it) }
+                ) {
+                    if (useWifiMouse) { if (!it) dispatchClick(secondaryBtnIndex) }
+                    else hidController.setMouseButton(secondaryBtnIndex, it)
+                }
             }
 
             Row(
@@ -227,14 +278,14 @@ fun MouseScreen(
                     icon = Icons.Outlined.Mouse,
                     active = false,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onClick = { hidController.tapMouseButton(2) }
+                    onClick = { dispatchClick(2) }
                 )
                 ActionPill(
                     label = "Double Click",
                     icon = Icons.Outlined.AdsClick,
                     active = false,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onClick = { hidController.doubleTapMouseButton(primaryBtnIndex) }
+                    onClick = { dispatchClick(primaryBtnIndex, doubleClick = true) }
                 )
             }
         }
@@ -248,7 +299,10 @@ private fun NexusTouchpad(
     gestureSettings: GestureSettingsData,
     primaryBtnIndex: Int,
     secondaryBtnIndex: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onWifiMove: ((Int, Int) -> Unit)? = null,
+    onWifiScroll: ((Int) -> Unit)? = null,
+    onWifiClick: ((Int) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val view = LocalView.current
@@ -309,12 +363,14 @@ private fun NexusTouchpad(
                                     remX = totalX - dx
                                     remY = totalY - dy
                                     if (dx != 0 || dy != 0) {
-                                        hidController.moveMouse(dx, dy)
+                                        if (onWifiMove != null) onWifiMove(dx, dy)
+                                        else hidController.moveMouse(dx, dy)
                                     }
                                 }
                                 is TouchpadGestureEngine.OutputEvent.Scroll -> {
                                     if (out.verticalSteps != 0) {
-                                        hidController.moveMouse(0, 0, out.verticalSteps)
+                                        if (onWifiScroll != null) onWifiScroll(out.verticalSteps)
+                                        else hidController.moveMouse(0, 0, out.verticalSteps)
                                     }
                                 }
                                 is TouchpadGestureEngine.OutputEvent.DragStateChanged -> {
@@ -406,7 +462,8 @@ private fun NexusTouchpad(
 private fun VerticalScrollPad(
     hidController: BluetoothHidController,
     settings: NexusSettings,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onWifiScroll: ((Int) -> Unit)? = null
 ) {
     var scrollAcc by remember { mutableFloatStateOf(0f) }
 
@@ -426,7 +483,8 @@ private fun VerticalScrollPad(
                     val step = scrollAcc.toInt()
                     if (step != 0) {
                         scrollAcc -= step
-                        hidController.moveMouse(0, 0, step)
+                        if (onWifiScroll != null) onWifiScroll(step)
+                        else hidController.moveMouse(0, 0, step)
                     }
                 }
             },

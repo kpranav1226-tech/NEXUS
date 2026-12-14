@@ -160,8 +160,17 @@ fun MobileRemoteControlScreen(
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                if (btState == HidConnectionState.CONNECTED) "HID Connected" else "Connect Bluetooth HID for pointer input",
-                                color = if (btState == HidConnectionState.CONNECTED) MobileColors.Connected else MobileColors.TextSecondary,
+                                when {
+                                    eco.lastInputError != null -> eco.lastInputError!!
+                                    btState == HidConnectionState.CONNECTED -> "HID Connected"
+                                    eco.activeTarget != null -> "Wi-Fi Peer Touchpad Ready"
+                                    else -> "Connect Bluetooth HID or Wi-Fi Peer"
+                                },
+                                color = when {
+                                    eco.lastInputError != null -> MobileColors.Warning
+                                    btState == HidConnectionState.CONNECTED || eco.activeTarget != null -> MobileColors.Connected
+                                    else -> MobileColors.TextSecondary
+                                },
                                 fontSize = 11.sp
                             )
                         }

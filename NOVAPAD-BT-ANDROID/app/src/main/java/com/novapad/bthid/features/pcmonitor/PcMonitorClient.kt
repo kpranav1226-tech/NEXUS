@@ -57,6 +57,7 @@ class PcMonitorClient(
     private var socket: SSLSocket? = null
     private var reader: BufferedReader? = null
     private var writer: BufferedWriter? = null
+    private val ioLock = Any()
 
     fun updateSettings(prefs: PcMonitorPreferences) {
         val prevProfile = activeProfile
@@ -393,13 +394,14 @@ class PcMonitorClient(
                 put("token", profile.token)
                 put("deviceId", deviceId)
             }
-            val w = writer ?: return false
-            val r = reader ?: return false
-            w.write(req.toString())
-            w.newLine()
-            w.flush()
-
-            val line = r.readLine() ?: return false
+            val line = synchronized(ioLock) {
+                val w = writer ?: return false
+                val r = reader ?: return false
+                w.write(req.toString())
+                w.newLine()
+                w.flush()
+                r.readLine()
+            } ?: return false
             val resp = JSONObject(line)
             if (!resp.optBoolean("ok", false)) {
                 val err = resp.optString("error", "ERROR")
@@ -457,6 +459,79 @@ class PcMonitorClient(
         sslSocket.connect(InetSocketAddress(profile.host, profile.port), 5000)
         sslSocket.startHandshake()
         return sslSocket to observedFp
+    }
+
+    fun sendMouseMove(dx: Int, dy: Int) {
+        if (dx == 0 && dy == 0) return
+        val profile = activeProfile ?: return
+        if (_uiState.value.connectionState != MonitorConnectionState.CONNECTED) return
+        scope.launch {
+            synchronized(ioLock) {
+                runCatching {
+                    val w = writer ?: return@synchronized
+                    val r = reader ?: return@synchronized
+                    val req = JSONObject().apply {
+                        put("cmd", "MOUSE_MOVE")
+                        put("token", profile.token)
+                        put("deviceId", deviceId)
+                        put("dx", dx)
+                        put("dy", dy)
+                    }
+                    w.write(req.toString())
+                    w.newLine()
+                    w.flush()
+                    r.readLine()
+                }
+            }
+        }
+    }
+
+    fun sendMouseClick(button: String = "LEFT", doubleClick: Boolean = false) {
+        val profile = activeProfile ?: return
+        if (_uiState.value.connectionState != MonitorConnectionState.CONNECTED) return
+        scope.launch {
+            synchronized(ioLock) {
+                runCatching {
+                    val w = writer ?: return@synchronized
+                    val r = reader ?: return@synchronized
+                    val req = JSONObject().apply {
+                        put("cmd", "MOUSE_CLICK")
+                        put("token", profile.token)
+                        put("deviceId", deviceId)
+                        put("button", button)
+                        put("doubleClick", doubleClick)
+                    }
+                    w.write(req.toString())
+                    w.newLine()
+                    w.flush()
+                    r.readLine()
+                }
+            }
+        }
+    }
+
+    fun sendMouseScroll(delta: Int) {
+        if (delta == 0) return
+        val profile = activeProfile ?: return
+        if (_uiState.value.connectionState != MonitorConnectionState.CONNECTED) return
+        scope.launch {
+            synchronized(ioLock) {
+                runCatching {
+                    val w = writer ?: return@synchronized
+                    val r = reader ?: return@synchronized
+                    val req = JSONObject().apply {
+                        put("cmd", "MOUSE_SCROLL")
+                        put("token", profile.token)
+                        put("deviceId", deviceId)
+                        put("delta", delta)
+                    }
+                    w.write(req.toString())
+                    w.newLine()
+                    w.flush()
+                    r.readLine()
+                }
+            }
+        }
     }
 
     private fun closeSocket() {

@@ -67,6 +67,7 @@ data class EcosystemUiState(
     val screenShareConsentGranted: Boolean = false,
     val screenShareActive: Boolean = false,
     val screenShareStatus: String = "Stopped (requires explicit consent)",
+    val lastInputError: String? = null,
     val statusMessage: String = "Select a Windows PC or Android Peer to begin"
 ) {
     val activeTargetType: NexusDeviceType
@@ -599,15 +600,34 @@ class NexusEcosystemCoordinator(
         }
     }
 
+    @Volatile private var lastPeerMoveSentMs = 0L
+    @Volatile private var pendingPeerDx = 0f
+    @Volatile private var pendingPeerDy = 0f
+
     fun sendPeerPointerMove(dxNorm: Float, dyNorm: Float) {
         val target = _uiState.value.activeTarget ?: return
         if (target.deviceType != NexusDeviceType.ANDROID_PHONE || target.host.isBlank()) return
+        pendingPeerDx += dxNorm
+        pendingPeerDy += dyNorm
+        val now = System.currentTimeMillis()
+        if (now - lastPeerMoveSentMs < 90L) return
+        lastPeerMoveSentMs = now
+        val sendDx = pendingPeerDx.coerceIn(-1f, 1f)
+        val sendDy = pendingPeerDy.coerceIn(-1f, 1f)
+        pendingPeerDx = 0f
+        pendingPeerDy = 0f
         scope.launch(Dispatchers.IO) {
-            sendAuthenticatedPeerCommand(
+            val resp = sendAuthenticatedPeerCommand(
                 target = target,
                 type = NexusProtocol.MessageType.POINTER_MOVE,
-                extra = JSONObject().put("dxNorm", dxNorm.toDouble()).put("dyNorm", dyNorm.toDouble())
+                extra = JSONObject().put("dxNorm", sendDx.toDouble()).put("dyNorm", sendDy.toDouble())
             )
+            if (resp?.optBoolean("ok", false) != true) {
+                val err = resp?.optString("error") ?: "Peer pointer failed"
+                _uiState.value = _uiState.value.copy(lastInputError = err)
+            } else if (_uiState.value.lastInputError != null) {
+                _uiState.value = _uiState.value.copy(lastInputError = null)
+            }
         }
     }
 

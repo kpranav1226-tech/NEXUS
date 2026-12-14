@@ -555,7 +555,8 @@ private fun NexusScreenContent(
             gestureRepo = gestureRepo,
             onBack = onNavigateBack,
             onOpenMouseSettings = { onNavigate(NexusRoute.MOUSE_SETTINGS) },
-            onOpenGestureSettings = { onNavigate(NexusRoute.TOUCHPAD_GESTURES) }
+            onOpenGestureSettings = { onNavigate(NexusRoute.TOUCHPAD_GESTURES) },
+            monitorClient = pcMonitorClient
         )
         NexusRoute.KEYBOARD -> KeyboardScreen(
             hidController = hidController,
